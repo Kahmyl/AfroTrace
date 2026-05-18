@@ -1,12 +1,13 @@
 import { Navigate, Outlet, useLocation } from "react-router";
 import type { UserRole } from "../lib/api";
-import { useAuthStore } from "../lib/auth-store";
+import { isAuthTokenUsable, useAuthStore } from "../lib/auth-store";
 
 export function RoleGuard({ role }: { role: UserRole }) {
   const location = useLocation();
+  const token = useAuthStore((state) => state.token);
   const user = useAuthStore((state) => state.user);
 
-  if (!user) {
+  if (!isAuthTokenUsable(token) || !user) {
     return <Navigate to="/login" replace state={{ from: location.pathname, intendedRole: role }} />;
   }
 

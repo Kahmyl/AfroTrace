@@ -3,6 +3,7 @@ import { createBrowserRouter, RouterProvider } from "react-router";
 import { useMemo } from "react";
 import { AppShell } from "./components/AppShell";
 import { RoleGuard } from "./components/RoleGuard";
+import { ToastViewport } from "./components/ToastViewport";
 import { AdminArtistsPage, AdminArtworksPage, AdminDashboardPage, AdminOrdersPage, AdminUsersPage } from "./pages/AdminPages";
 import { ArtworkDetailPage } from "./pages/ArtworkDetailPage";
 import { ArtistArtworksPage, ArtistDashboardPage, ArtistProfilePage } from "./pages/ArtistPages";
@@ -55,6 +56,7 @@ export function App() {
   return (
     <QueryClientProvider client={queryClient}>
       <RouterProvider router={router} />
+      <ToastViewport />
     </QueryClientProvider>
   );
 }

@@ -26,6 +26,26 @@ import { ArtworkVerification } from "../entities/artwork-verification.entity";
 import { VerificationReviewAction } from "../entities/verification-review-action.entity";
 import { ProvenanceService } from "./provenance.service";
 
+type ArtworkApprovalRequirementCode = "artist_verified" | "metadata_complete" | "image_hash_generated" | "duplicate_check_passed";
+
+type ArtworkApprovalRequirement = {
+  code: ArtworkApprovalRequirementCode;
+  label: string;
+  passed: boolean;
+  details: string[];
+};
+
+type ArtworkApprovalReadiness = {
+  metadataValid: boolean;
+  imageHashValid: boolean;
+  duplicateCheckPassed: boolean;
+  artistVerified: boolean;
+  score: number;
+  canApprove: boolean;
+  requirements: ArtworkApprovalRequirement[];
+  blockingReasons: string[];
+};
+
 @Injectable()
 export class VerificationService {
   constructor(
@@ -128,7 +148,7 @@ export class VerificationService {
     return this.transactions.runInTransaction(async (manager) => {
       const summary = await this.computeArtworkChecks(artworkId, manager);
       if (action === "approve" && !summary.canApprove) {
-        throw new BadRequestException({ code: "ARTWORK_VERIFICATION_REQUIREMENTS_NOT_MET", message: "Artwork verification requirements are not complete.", detail: summary });
+        throw new BadRequestException({ code: "ARTWORK_VERIFICATION_REQUIREMENTS_NOT_MET", message: "Artwork verification requirements are not complete.", details: summary });
       }
 
       const status = action === "approve" ? "verified" : action === "reject" ? "rejected" : "flagged";
@@ -217,18 +237,89 @@ export class VerificationService {
     return { artwork, verification, metadataValidation, imageHashes, duplicateCheck, provenance, checks };
   }
 
-  private async computeArtworkChecks(artworkId: string, manager?: EntityManager): Promise<{ metadataValid: boolean; imageHashValid: boolean; duplicateCheckPassed: boolean; artistVerified: boolean; score: number; canApprove: boolean }> {
+  private async computeArtworkChecks(artworkId: string, manager?: EntityManager): Promise<ArtworkApprovalReadiness> {
     const repo = manager ?? this.artworkRepository.manager;
     const artwork = await repo.getRepository(Artwork).findOne({ where: { id: artworkId }, relations: { artist: true } });
     const metadata = await repo.getRepository(ArtworkMetadataValidation).findOne({ where: { artworkId } });
     const imageHashValid = await repo.getRepository(ArtworkImageHash).exist({ where: { artworkId } });
     const duplicate = await repo.getRepository(ArtworkDuplicateCheck).findOne({ where: { artworkId } });
-    const metadataValid = Boolean(metadata?.titleValid && metadata.descriptionValid && metadata.categoryValid && metadata.imageValid && metadata.priceValid && metadata.culturalClaimsReviewed && metadata.aiMetadataReviewed && metadata.validationErrors.length === 0);
+    return this.buildArtworkApprovalReadiness({ artwork, metadata, imageHashValid, duplicate });
+  }
+
+  private buildArtworkApprovalReadiness(input: {
+    artwork: Artwork | null;
+    metadata: ArtworkMetadataValidation | null;
+    imageHashValid: boolean;
+    duplicate: ArtworkDuplicateCheck | null;
+  }): ArtworkApprovalReadiness {
+    const { artwork, metadata, imageHashValid, duplicate } = input;
+    const taxonomyPresent = Boolean(artwork?.culture || artwork?.originCountry || artwork?.originRegion || artwork?.materials);
+    const categorySatisfied = Boolean(metadata?.categoryValid || taxonomyPresent);
+    const blockingValidationErrors = (metadata?.validationErrors ?? []).filter((error) => !(error === "category_missing" && taxonomyPresent));
+    const metadataDetails = this.getMetadataBlockingReasons(metadata, categorySatisfied, blockingValidationErrors);
+    const metadataValid = Boolean(metadata?.titleValid && metadata.descriptionValid && categorySatisfied && metadata.imageValid && metadata.priceValid && metadata.culturalClaimsReviewed && metadata.aiMetadataReviewed && blockingValidationErrors.length === 0);
     const duplicateCheckPassed = duplicate?.status === "passed" || duplicate?.status === "cleared";
     const artistVerified = artwork?.artist?.verificationStatus === ArtistVerificationStatus.Verified;
-    const score = (artistVerified ? 0.25 : 0) + (metadataValid ? 0.2 : 0) + (imageHashValid ? 0.15 : 0) + (duplicateCheckPassed ? 0.2 : 0);
-    const canApprove = metadataValid && imageHashValid && duplicateCheckPassed && artistVerified;
-    return { metadataValid, imageHashValid, duplicateCheckPassed, artistVerified, score: canApprove ? score + 0.2 : score, canApprove };
+    const requirements: ArtworkApprovalRequirement[] = [
+      {
+        code: "artist_verified",
+        label: "Artist verified",
+        passed: artistVerified,
+        details: artistVerified ? [] : ["Artist profile is not verified."],
+      },
+      {
+        code: "metadata_complete",
+        label: "Metadata complete",
+        passed: metadataValid,
+        details: metadataValid ? [] : metadataDetails,
+      },
+      {
+        code: "image_hash_generated",
+        label: "Image hash generated",
+        passed: imageHashValid,
+        details: imageHashValid ? [] : ["Image hash has not been generated."],
+      },
+      {
+        code: "duplicate_check_passed",
+        label: "Duplicate check passed",
+        passed: duplicateCheckPassed,
+        details: duplicateCheckPassed ? [] : [this.getDuplicateBlockingReason(duplicate)],
+      },
+    ];
+    const canApprove = requirements.every((requirement) => requirement.passed);
+    const baseScore = (artistVerified ? 0.25 : 0) + (metadataValid ? 0.2 : 0) + (imageHashValid ? 0.15 : 0) + (duplicateCheckPassed ? 0.2 : 0);
+    const blockingReasons = requirements.flatMap((requirement) => (requirement.passed ? [] : requirement.details.length ? requirement.details : [`${requirement.label} is required.`]));
+    return {
+      metadataValid,
+      imageHashValid,
+      duplicateCheckPassed,
+      artistVerified,
+      score: canApprove ? baseScore + 0.2 : baseScore,
+      canApprove,
+      requirements,
+      blockingReasons,
+    };
+  }
+
+  private getMetadataBlockingReasons(metadata: ArtworkMetadataValidation | null, categorySatisfied: boolean, blockingValidationErrors: string[]): string[] {
+    if (!metadata) return ["Metadata validation has not run."];
+    const reasons: string[] = [];
+    if (!metadata.titleValid) reasons.push("Title is incomplete.");
+    if (!metadata.descriptionValid) reasons.push("Description is incomplete.");
+    if (!categorySatisfied) reasons.push("Category or taxonomy metadata is missing.");
+    if (!metadata.imageValid) reasons.push("Primary image metadata is incomplete.");
+    if (!metadata.priceValid) reasons.push("Price metadata is incomplete.");
+    if (!metadata.culturalClaimsReviewed) reasons.push("Cultural claims review is incomplete.");
+    if (!metadata.aiMetadataReviewed) reasons.push("AI metadata review is incomplete.");
+    reasons.push(...blockingValidationErrors.map((error) => `Metadata validation error: ${error.replaceAll("_", " ")}.`));
+    return reasons.length ? reasons : ["Metadata is incomplete."];
+  }
+
+  private getDuplicateBlockingReason(duplicate: ArtworkDuplicateCheck | null): string {
+    if (!duplicate) return "Duplicate check has not run.";
+    if (duplicate.status === "confirmed") return "Duplicate check confirmed a duplicate.";
+    if (duplicate.status === "flagged") return "Duplicate check is flagged for review.";
+    return `Duplicate check is ${duplicate.status}.`;
   }
 
   private async upsertArtistVerification(manager: EntityManager, artistProfileId: string, data: Partial<ArtistVerification>): Promise<ArtistVerification> {

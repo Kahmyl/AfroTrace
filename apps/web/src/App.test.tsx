@@ -28,6 +28,17 @@ const artwork: ApiArtwork = {
   categoryMaps: [{ category: { id: "category-1", name: "Sculpture" } }],
 };
 
+const admin: AuthUser = {
+  id: "admin-1",
+  email: "admin@example.com",
+  role: "admin",
+  status: "active",
+};
+
+function testJwt(exp: number) {
+  return `header.${window.btoa(JSON.stringify({ exp })).replaceAll("+", "-").replaceAll("/", "_").replaceAll("=", "")}.signature`;
+}
+
 function renderAt(path: string) {
   window.history.pushState({}, "", path);
   return render(<App />);
@@ -81,5 +92,13 @@ describe("App", () => {
 
     expect(screen.getByRole("link", { name: /orders/i })).toBeTruthy();
     expect(screen.queryByRole("link", { name: /dashboard/i })).toBeNull();
+  });
+
+  it("treats expired admin tokens as signed out before loading admin data", () => {
+    useAuthStore.setState({ token: testJwt(1), user: admin });
+
+    renderAt("/admin");
+
+    expect(screen.getByRole("heading", { name: "Sign in to AfroTrace" })).toBeTruthy();
   });
 });

@@ -110,7 +110,8 @@ export class VerificationWorkerService implements OnModuleDestroy {
       const errors: string[] = [];
       const titleValid = artwork.title.trim().length > 0;
       const descriptionValid = Boolean((artwork.description ?? artwork.story ?? "").trim());
-      const categoryValid = Number(artwork.category_count) > 0;
+      const taxonomyPresent = Boolean(artwork.culture || artwork.origin_country || artwork.origin_region || artwork.materials);
+      const categoryValid = Number(artwork.category_count) > 0 || taxonomyPresent;
       const imageValid = Boolean(artwork.image_url);
       const priceValid = artwork.price_amount > 0;
       const culturalClaimsReviewed = Boolean(artwork.culture || artwork.origin_country || artwork.origin_region || artwork.materials);
@@ -273,7 +274,33 @@ export class VerificationWorkerService implements OnModuleDestroy {
       `
         SELECT
           artist.verification_status = 'verified' AS artist_verified,
-          COALESCE(metadata.title_valid AND metadata.description_valid AND metadata.category_valid AND metadata.image_valid AND metadata.price_valid AND metadata.cultural_claims_reviewed AND metadata.ai_metadata_reviewed AND jsonb_array_length(metadata.validation_errors) = 0, false) AS metadata_valid,
+          COALESCE(
+            metadata.title_valid
+            AND metadata.description_valid
+            AND (
+              metadata.category_valid
+              OR artwork.culture IS NOT NULL
+              OR artwork.origin_country IS NOT NULL
+              OR artwork.origin_region IS NOT NULL
+              OR artwork.materials IS NOT NULL
+            )
+            AND metadata.image_valid
+            AND metadata.price_valid
+            AND metadata.cultural_claims_reviewed
+            AND metadata.ai_metadata_reviewed
+            AND NOT EXISTS (
+              SELECT 1
+              FROM jsonb_array_elements_text(metadata.validation_errors) AS validation_error(value)
+              WHERE validation_error.value <> 'category_missing'
+                 OR NOT (
+                   artwork.culture IS NOT NULL
+                   OR artwork.origin_country IS NOT NULL
+                   OR artwork.origin_region IS NOT NULL
+                   OR artwork.materials IS NOT NULL
+                 )
+            ),
+            false
+          ) AS metadata_valid,
           EXISTS (SELECT 1 FROM artwork_image_hashes hashes WHERE hashes.artwork_id = artwork.id) AS image_hash_valid,
           COALESCE(duplicate.status IN ('passed', 'cleared'), false) AS duplicate_check_passed,
           COALESCE(existing.status = 'verified', false) AS admin_approved

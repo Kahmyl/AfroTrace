@@ -12,6 +12,10 @@ Start the full local system through Docker:
 docker compose up --build
 ```
 
+The Compose Node services bind-mount the repository into `/workspace` and keep container-owned `node_modules` in named volumes. This keeps Docker development aligned with local edits while avoiding host/container dependency drift.
+
+The local blockchain stack is part of Compose. `blockchain-node` exposes Hardhat at `http://localhost:8545`, and `blockchain-deploy` deploys `AfroTraceArtwork` before API/worker start. The deployment is persisted to `blockchain/deployments/localhost.json`; leave `CONTRACT_ADDRESS` empty locally unless you intentionally want to override that generated address.
+
 Health checks:
 
 - Web: `http://localhost:5174`

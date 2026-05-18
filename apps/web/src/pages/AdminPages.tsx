@@ -1,9 +1,11 @@
-import { useState, type ReactNode } from "react";
+import { useEffect, useState, type ReactNode } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { CheckCircle2, FileImage, ShieldCheck, Users } from "lucide-react";
-import { api, type ApiArtistProfile, type ApiArtwork, type ApiOrder, type ApiUser } from "../lib/api";
+import { MintIntentPanel } from "../components/MintIntentPanel";
+import { api, isUnauthorizedError, type AdminArtworkVerificationSummary, type ApiArtistProfile, type ApiArtwork, type ApiOrder, type ApiUser } from "../lib/api";
 import { formatMoney, getArtistName } from "../lib/artwork-view";
-import { useAuthStore } from "../lib/auth-store";
+import { isAuthTokenUsable, useAuthStore } from "../lib/auth-store";
+import { toastError, toastSuccess } from "../lib/toast-store";
 
 const artistTabs = ["all", "active", "pending_verification", "suspended"] as const;
 const artworkTabs = ["all", "draft", "pending_review", "approved", "listed", "sold", "rejected", "archived"] as const;
@@ -167,10 +169,7 @@ export function AdminUsersPage() {
                       <h3 className="font-medium">{user.email}</h3>
                       <p className="text-sm text-zinc-600">{user.role} · {user.status}</p>
                     </div>
-                    <div className="flex gap-2">
-                      <SmallButton onClick={() => actions.updateUserStatus(user.id, "active")}>Activate</SmallButton>
-                      <SmallButton onClick={() => actions.updateUserStatus(user.id, "suspended")}>Suspend</SmallButton>
-                    </div>
+                    <UserStatusActionButtons user={user} actions={actions} />
                   </div>
                 ))}
               </div>
@@ -184,13 +183,31 @@ export function AdminUsersPage() {
 
 function AdminDataFrame({ title, eyebrow, children }: { title: string; eyebrow: string; children: (context: AdminContext) => ReactNode }) {
   const token = useAuthStore((state) => state.token);
+  const user = useAuthStore((state) => state.user);
+  const clearSession = useAuthStore((state) => state.clearSession);
   const queryClient = useQueryClient();
-  const users = useQuery({ queryKey: ["admin", "users"], queryFn: () => api.users(token ?? ""), enabled: Boolean(token) });
-  const pendingArtists = useQuery({ queryKey: ["admin", "pending-artists"], queryFn: () => api.pendingArtists(token ?? ""), enabled: Boolean(token) });
-  const artworks = useQuery({ queryKey: ["admin", "artworks"], queryFn: () => api.adminArtworks(token ?? ""), enabled: Boolean(token) });
-  const pendingVerifications = useQuery({ queryKey: ["admin", "artwork-verifications"], queryFn: () => api.pendingArtworkVerifications(token ?? ""), enabled: Boolean(token) });
-  const orders = useQuery({ queryKey: ["admin", "orders"], queryFn: () => api.adminOrders(token ?? ""), enabled: Boolean(token) });
-  const mutate = useMutation({ mutationFn: (fn: () => Promise<unknown>) => fn(), onSuccess: () => queryClient.invalidateQueries({ queryKey: ["admin"] }) });
+  const canLoadAdmin = isAuthTokenUsable(token) && user?.role === "admin";
+  const users = useQuery({ queryKey: ["admin", "users", token], queryFn: () => api.users(token!), enabled: canLoadAdmin, retry: false });
+  const pendingArtists = useQuery({ queryKey: ["admin", "pending-artists", token], queryFn: () => api.pendingArtists(token!), enabled: canLoadAdmin, retry: false });
+  const artworks = useQuery({ queryKey: ["admin", "artworks", token], queryFn: () => api.adminArtworks(token!), enabled: canLoadAdmin, retry: false });
+  const pendingVerifications = useQuery({ queryKey: ["admin", "artwork-verifications", token], queryFn: () => api.pendingArtworkVerifications(token!), enabled: canLoadAdmin, retry: false });
+  const orders = useQuery({ queryKey: ["admin", "orders", token], queryFn: () => api.adminOrders(token!), enabled: canLoadAdmin, retry: false });
+  const mutate = useMutation({
+    mutationFn: (input: { run: () => Promise<unknown>; success: string }) => input.run(),
+    onSuccess: (_result, input) => {
+      queryClient.invalidateQueries({ queryKey: ["admin"] });
+      toastSuccess(input.success);
+    },
+    onError: (error) => toastError(error, "Admin action failed."),
+  });
+  const hasUnauthorizedError = [users.error, pendingArtists.error, artworks.error, pendingVerifications.error, orders.error, mutate.error].some(isUnauthorizedError);
+
+  useEffect(() => {
+    if (hasUnauthorizedError) {
+      clearSession();
+      queryClient.removeQueries({ queryKey: ["admin"] });
+    }
+  }, [clearSession, hasUnauthorizedError, queryClient]);
 
   const context: AdminContext = {
     users: users.data ?? [],
@@ -199,15 +216,15 @@ function AdminDataFrame({ title, eyebrow, children }: { title: string; eyebrow: 
     pendingVerifications: pendingVerifications.data ?? [],
     orders: orders.data ?? [],
     actions: {
-      approveArtist: (id) => mutate.mutate(() => api.approveArtistVerification(token ?? "", id)),
-      rejectArtist: (id) => mutate.mutate(() => api.rejectArtist(token ?? "", id, "Needs stronger profile details.")),
-      approveArtwork: (id) => mutate.mutate(() => api.approveArtwork(token ?? "", id)),
-      rejectArtwork: (id) => mutate.mutate(() => api.rejectArtwork(token ?? "", id, "Needs stronger provenance details.")),
-      flagArtwork: (id) => mutate.mutate(() => api.flagArtwork(token ?? "", id, "Needs duplicate or metadata review.")),
-      clearDuplicate: (id) => mutate.mutate(() => api.clearDuplicateCheck(token ?? "", id)),
-      confirmPayment: (id) => mutate.mutate(() => api.confirmPayment(token ?? "", id)),
-      completeOrder: (id) => mutate.mutate(() => api.completeOrder(token ?? "", id)),
-      updateUserStatus: (id, status) => mutate.mutate(() => api.updateUserStatus(token ?? "", id, status)),
+      approveArtist: (id) => mutate.mutate({ run: () => api.approveArtistVerification(token ?? "", id), success: "Artist approved." }),
+      rejectArtist: (id) => mutate.mutate({ run: () => api.rejectArtist(token ?? "", id, "Needs stronger profile details."), success: "Artist rejected." }),
+      approveArtwork: (id) => mutate.mutate({ run: () => api.approveArtwork(token ?? "", id), success: "Artwork approved." }),
+      rejectArtwork: (id) => mutate.mutate({ run: () => api.rejectArtwork(token ?? "", id, "Needs stronger provenance details."), success: "Artwork rejected." }),
+      flagArtwork: (id) => mutate.mutate({ run: () => api.flagArtwork(token ?? "", id, "Needs duplicate or metadata review."), success: "Artwork flagged." }),
+      clearDuplicate: (id) => mutate.mutate({ run: () => api.clearDuplicateCheck(token ?? "", id), success: "Duplicate check cleared." }),
+      confirmPayment: (id) => mutate.mutate({ run: () => api.confirmPayment(token ?? "", id), success: "Payment confirmed." }),
+      completeOrder: (id) => mutate.mutate({ run: () => api.completeOrder(token ?? "", id), success: "Order completed." }),
+      updateUserStatus: (id, status) => mutate.mutate({ run: () => api.updateUserStatus(token ?? "", id, status), success: "User status updated." }),
     },
   };
 
@@ -217,8 +234,7 @@ function AdminDataFrame({ title, eyebrow, children }: { title: string; eyebrow: 
         <p className="text-sm font-medium uppercase tracking-[0.18em] text-emerald-800">{eyebrow}</p>
         <h1 className="mt-2 text-3xl font-semibold tracking-tight">{title}</h1>
       </div>
-      {users.isLoading || artworks.isLoading || orders.isLoading ? <p className="text-sm text-zinc-600">Loading admin workspace.</p> : children(context)}
-      {mutate.error ? <p className="mt-4 text-sm text-red-700">{mutate.error.message}</p> : null}
+      {!canLoadAdmin ? <p className="text-sm text-zinc-600">Sign in with an admin account to continue.</p> : users.isLoading || artworks.isLoading || orders.isLoading ? <p className="text-sm text-zinc-600">Loading admin workspace.</p> : children(context)}
     </main>
   );
 }
@@ -242,20 +258,67 @@ type AdminContext = {
   };
 };
 
+export type ArtistReviewActionName = "approve" | "reject";
+export type ArtworkReviewActionName = "approve" | "clearDuplicate" | "flag" | "reject";
+export type OrderActionName = "confirmPayment" | "complete";
+export type UserStatusActionName = "activate" | "suspend";
+
+const openArtistReviewStatuses = new Set(["pending", "under_review"]);
+const openArtworkVerificationStatuses = new Set(["pending", "submitted", "flagged", "needs_changes"]);
+
+export function getArtistReviewActionNames(profile?: Pick<ApiArtistProfile, "verificationStatus"> | null): ArtistReviewActionName[] {
+  return profile?.verificationStatus && openArtistReviewStatuses.has(profile.verificationStatus) ? ["approve", "reject"] : [];
+}
+
+export function getArtworkReviewActionNames(
+  artwork?: Pick<ApiArtwork, "status"> | null,
+  verification?: AdminArtworkVerificationSummary | null,
+): ArtworkReviewActionName[] {
+  if (artwork?.status !== "pending_review") return [];
+
+  const verificationStatus = verification?.verification?.status;
+  if (verificationStatus && !openArtworkVerificationStatuses.has(verificationStatus)) return [];
+
+  const actions: ArtworkReviewActionName[] = [];
+  if (verification?.checks?.canApprove === true) {
+    actions.push("approve");
+  }
+  if (verification?.duplicateCheck?.status && !["passed", "cleared"].includes(verification.duplicateCheck.status)) {
+    actions.push("clearDuplicate");
+  }
+  actions.push("flag", "reject");
+  return actions;
+}
+
+export function getOrderActionNames(order: Pick<ApiOrder, "status" | "paymentStatus">): OrderActionName[] {
+  const actions: OrderActionName[] = [];
+  if (order.status === "pending" && order.paymentStatus !== "paid") actions.push("confirmPayment");
+  if (order.paymentStatus === "paid" && order.status !== "completed" && order.status !== "cancelled") actions.push("complete");
+  return actions;
+}
+
+export function getUserStatusActionNames(user: Pick<ApiUser, "status">): UserStatusActionName[] {
+  const status = user.status ?? "active";
+  const actions: UserStatusActionName[] = [];
+  if (status !== "active") actions.push("activate");
+  if (status !== "suspended") actions.push("suspend");
+  return actions;
+}
+
 function ArtistReviewList({ profiles, actions, empty }: { profiles: ApiArtistProfile[]; actions: AdminContext["actions"]; empty: string }) {
   if (profiles.length === 0) return <p className="text-sm text-zinc-600">{empty}</p>;
-  return <div className="grid gap-3">{profiles.map((profile) => <div key={profile.id} className="flex flex-wrap items-center justify-between gap-3 rounded-md border border-zinc-200 p-3"><div><h3 className="font-medium">{profile.displayName}</h3><p className="text-sm text-zinc-600">{[profile.region, profile.country, profile.specialty].filter(Boolean).join(" · ")}</p></div><div className="flex gap-2"><SmallButton onClick={() => actions.approveArtist(profile.id)}>Approve</SmallButton><SmallButton onClick={() => actions.rejectArtist(profile.id)}>Reject</SmallButton></div></div>)}</div>;
+  return <div className="grid gap-3">{profiles.map((profile) => <div key={profile.id} className="flex flex-wrap items-center justify-between gap-3 rounded-md border border-zinc-200 p-3"><div><h3 className="font-medium">{profile.displayName}</h3><p className="text-sm text-zinc-600">{[profile.region, profile.country, profile.specialty].filter(Boolean).join(" · ")}</p></div><ArtistActionButtons profile={profile} actions={actions} /></div>)}</div>;
 }
 
 function ArtworkReviewList({ summaries, actions, empty }: { summaries: AdminContext["pendingVerifications"]; actions: AdminContext["actions"]; empty: string }) {
   if (summaries.length === 0) return <p className="text-sm text-zinc-600">{empty}</p>;
-  return <div className="grid gap-3">{summaries.map((summary) => summary.artwork ? <div key={summary.artwork.id} className="flex flex-wrap items-center justify-between gap-3 rounded-md border border-zinc-200 p-3"><div><h3 className="font-medium">{summary.artwork.title}</h3><p className="text-sm text-zinc-600">{getArtistName(summary.artwork)} · {summary.duplicateCheck?.status ?? "duplicate pending"}</p></div><div className="flex flex-wrap gap-2"><SmallButton onClick={() => actions.approveArtwork(summary.artwork!.id)}>Approve</SmallButton><SmallButton onClick={() => actions.flagArtwork(summary.artwork!.id)}>Flag</SmallButton><SmallButton onClick={() => actions.rejectArtwork(summary.artwork!.id)}>Reject</SmallButton></div></div> : null)}</div>;
+  return <div className="grid gap-3">{summaries.map((summary) => summary.artwork ? <div key={summary.artwork.id} className="flex flex-wrap items-center justify-between gap-3 rounded-md border border-zinc-200 p-3"><div><h3 className="font-medium">{summary.artwork.title}</h3><p className="text-sm text-zinc-600">{getArtistName(summary.artwork)} · {summary.duplicateCheck?.status ?? "duplicate pending"}</p></div><ArtworkActionButtons artwork={summary.artwork} verification={summary} actions={actions} /></div> : null)}</div>;
 }
 
 function ArtistDetailModal({ item, pendingProfiles, actions, onClose }: { item: ApiUser | ApiArtistProfile; pendingProfiles: ApiArtistProfile[]; actions: AdminContext["actions"]; onClose: () => void }) {
   const profile = "displayName" in item ? item : pendingProfiles.find((pending) => pending.userId === item.id);
   const user = "email" in item ? item : null;
-  return <Modal title={profile?.displayName ?? user?.email ?? "Artist"} onClose={onClose}><div className="grid gap-3 text-sm"><Detail label="Email" value={user?.email ?? "Profile review"} /><Detail label="Status" value={profile?.verificationStatus ?? user?.status ?? "Unknown"} /><Detail label="Region" value={[profile?.region, profile?.country].filter(Boolean).join(", ") || "Not specified"} /><Detail label="Specialty" value={profile?.specialty ?? "Not specified"} />{profile?.bio ? <p className="leading-6 text-zinc-600">{profile.bio}</p> : null}{profile ? <div className="flex gap-2 pt-2"><SmallButton onClick={() => actions.approveArtist(profile.id)}>Approve</SmallButton><SmallButton onClick={() => actions.rejectArtist(profile.id)}>Reject</SmallButton></div> : null}</div></Modal>;
+  return <Modal title={profile?.displayName ?? user?.email ?? "Artist"} onClose={onClose}><div className="grid gap-3 text-sm"><Detail label="Email" value={user?.email ?? "Profile review"} /><Detail label="Status" value={profile?.verificationStatus ?? user?.status ?? "Unknown"} /><Detail label="Region" value={[profile?.region, profile?.country].filter(Boolean).join(", ") || "Not specified"} /><Detail label="Specialty" value={profile?.specialty ?? "Not specified"} />{profile?.bio ? <p className="leading-6 text-zinc-600">{profile.bio}</p> : null}{profile ? <ArtistActionButtons profile={profile} actions={actions} emptyMessage="No review actions available for this artist." /> : null}</div></Modal>;
 }
 
 function ArtworkDetailModal({ artwork, verification, actions, onClose }: { artwork: ApiArtwork; verification?: AdminContext["pendingVerifications"][number]; actions: AdminContext["actions"]; onClose: () => void }) {
@@ -263,11 +326,68 @@ function ArtworkDetailModal({ artwork, verification, actions, onClose }: { artwo
   const onChain = useQuery({ queryKey: ["admin", "artwork", artwork.id, "on-chain"], queryFn: () => api.getOnChainProof(artwork.id), enabled: Boolean(artwork.id) });
   const ai = useQuery({ queryKey: ["admin", "artwork", artwork.id, "ai"], queryFn: () => api.getArtworkAiMetadata(token ?? "", artwork.id), enabled: Boolean(token && artwork.id) });
   const provenance = useQuery({ queryKey: ["admin", "artwork", artwork.id, "provenance"], queryFn: () => api.getProvenance(artwork.id), enabled: Boolean(artwork.id) });
-  return <Modal title={artwork.title} onClose={onClose}><div className="grid gap-5"><div className="grid gap-2 text-sm"><Detail label="Artist" value={getArtistName(artwork)} /><Detail label="Status" value={artwork.status ?? "Unknown"} /><Detail label="Price" value={formatMoney(artwork.priceAmount, artwork.priceCurrency)} /><Detail label="Origin" value={[artwork.originRegion, artwork.originCountry].filter(Boolean).join(", ") || "Not specified"} /><Detail label="Materials" value={artwork.materials ?? "Not specified"} /></div><div className="rounded-md bg-zinc-50 p-3 text-sm"><p className="font-medium text-zinc-950">Verification</p><p className="mt-1 text-zinc-600">{verification?.duplicateCheck?.status ?? "No open duplicate review"}</p>{verification?.checks ? <p className="mt-1 text-zinc-600">Score {String(verification.checks.score ?? "pending")}</p> : null}</div>{onChain.data?.nft ? <div className="rounded-md bg-zinc-50 p-3 text-sm"><p className="font-medium text-zinc-950">On-chain record</p><Detail label="Mint" value={onChain.data.nft.mintStatus} /><Detail label="Token" value={onChain.data.nft.tokenId ?? "Pending event"} /><Detail label="Royalty" value={`${onChain.data.nft.royaltyBps / 100}%`} /></div> : null}{ai.data?.tags?.length ? <div className="flex flex-wrap gap-2">{ai.data.tags.slice(0, 8).map((tag) => <span key={tag} className="rounded-full bg-zinc-100 px-2.5 py-1 text-xs text-zinc-700">{tag}</span>)}</div> : null}{provenance.data?.length ? <div className="grid gap-2">{provenance.data.slice(0, 4).map((record) => <div key={record.id} className="rounded-md border border-zinc-200 p-3 text-sm"><p className="font-medium">{record.eventType.replaceAll("_", " ")}</p><p className="text-xs text-zinc-500">{new Date(record.createdAt).toLocaleString()}</p></div>)}</div> : null}<div className="flex flex-wrap gap-2"><SmallButton onClick={() => actions.approveArtwork(artwork.id)}>Approve</SmallButton><SmallButton onClick={() => actions.clearDuplicate(artwork.id)}>Clear duplicate</SmallButton><SmallButton onClick={() => actions.flagArtwork(artwork.id)}>Flag</SmallButton><SmallButton onClick={() => actions.rejectArtwork(artwork.id)}>Reject</SmallButton></div></div></Modal>;
+  return <Modal title={artwork.title} onClose={onClose}><div className="grid gap-5"><div className="grid gap-2 text-sm"><Detail label="Artist" value={getArtistName(artwork)} /><Detail label="Status" value={artwork.status ?? "Unknown"} /><Detail label="Price" value={formatMoney(artwork.priceAmount, artwork.priceCurrency)} /><Detail label="Origin" value={[artwork.originRegion, artwork.originCountry].filter(Boolean).join(", ") || "Not specified"} /><Detail label="Materials" value={artwork.materials ?? "Not specified"} /></div><div className="rounded-md bg-zinc-50 p-3 text-sm"><p className="font-medium text-zinc-950">Duplicate check</p><p className="mt-1 text-zinc-600">{verification?.duplicateCheck?.status ?? "No open duplicate review"}</p>{verification?.checks ? <p className="mt-1 text-zinc-600">Score {String(verification.checks.score ?? "pending")}</p> : null}</div>{verification ? <ApprovalChecks artwork={artwork} verification={verification} /> : null}{onChain.data?.nft ? <div className="rounded-md bg-zinc-50 p-3 text-sm"><p className="font-medium text-zinc-950">On-chain record</p><Detail label="Mint" value={onChain.data.nft.mintStatus} /><Detail label="Token" value={onChain.data.nft.tokenId ?? "Pending event"} /><Detail label="Royalty" value={`${onChain.data.nft.royaltyBps / 100}%`} /></div> : null}<MintIntentPanel artwork={artwork} allowPlatformMint invalidateQueryKeys={[["admin"], ["admin", "artwork", artwork.id, "on-chain"], ["admin", "artwork", artwork.id, "provenance"]]} />{ai.data?.tags?.length ? <div className="flex flex-wrap gap-2">{ai.data.tags.slice(0, 8).map((tag) => <span key={tag} className="rounded-full bg-zinc-100 px-2.5 py-1 text-xs text-zinc-700">{tag}</span>)}</div> : null}{provenance.data?.length ? <div className="grid gap-2">{provenance.data.slice(0, 4).map((record) => <div key={record.id} className="rounded-md border border-zinc-200 p-3 text-sm"><p className="font-medium">{record.eventType.replaceAll("_", " ")}</p><p className="text-xs text-zinc-500">{new Date(record.createdAt).toLocaleString()}</p></div>)}</div> : null}<ArtworkActionButtons artwork={artwork} verification={verification} actions={actions} emptyMessage="No review actions available for this artwork." /></div></Modal>;
 }
 
 function OrderRow({ order, actions }: { order: ApiOrder; actions: AdminContext["actions"] }) {
-  return <div className="flex flex-wrap items-center justify-between gap-3 rounded-md border border-zinc-200 p-3"><div><h3 className="font-medium">{order.orderNumber}</h3><p className="text-sm text-zinc-600">{order.status} · {order.paymentStatus} · {formatMoney(order.totalAmount, order.currency)}</p></div><div className="flex gap-2"><SmallButton onClick={() => actions.confirmPayment(order.id)}>Confirm payment</SmallButton><SmallButton onClick={() => actions.completeOrder(order.id)}>Complete</SmallButton></div></div>;
+  const actionNames = getOrderActionNames(order);
+  return <div className="flex flex-wrap items-center justify-between gap-3 rounded-md border border-zinc-200 p-3"><div><h3 className="font-medium">{order.orderNumber}</h3><p className="text-sm text-zinc-600">{order.status} · {order.paymentStatus} · {formatMoney(order.totalAmount, order.currency)}</p></div><div className="flex gap-2">{actionNames.includes("confirmPayment") ? <SmallButton onClick={() => actions.confirmPayment(order.id)}>Confirm payment</SmallButton> : null}{actionNames.includes("complete") ? <SmallButton onClick={() => actions.completeOrder(order.id)}>Complete</SmallButton> : null}{actionNames.length === 0 ? <NoActions /> : null}</div></div>;
+}
+
+function ArtistActionButtons({ profile, actions, emptyMessage }: { profile: ApiArtistProfile; actions: AdminContext["actions"]; emptyMessage?: string }) {
+  const actionNames = getArtistReviewActionNames(profile);
+  return <ActionGroup emptyMessage={emptyMessage}>{actionNames.includes("approve") ? <SmallButton onClick={() => actions.approveArtist(profile.id)}>Approve</SmallButton> : null}{actionNames.includes("reject") ? <SmallButton onClick={() => actions.rejectArtist(profile.id)}>Reject</SmallButton> : null}</ActionGroup>;
+}
+
+function ArtworkActionButtons({ artwork, verification, actions, emptyMessage }: { artwork: ApiArtwork; verification?: AdminContext["pendingVerifications"][number]; actions: AdminContext["actions"]; emptyMessage?: string }) {
+  const actionNames = getArtworkReviewActionNames(artwork, verification);
+  return <ActionGroup emptyMessage={emptyMessage}>{actionNames.includes("approve") ? <SmallButton onClick={() => actions.approveArtwork(artwork.id)}>Approve</SmallButton> : null}{actionNames.includes("clearDuplicate") ? <SmallButton onClick={() => actions.clearDuplicate(artwork.id)}>Clear duplicate</SmallButton> : null}{actionNames.includes("flag") ? <SmallButton onClick={() => actions.flagArtwork(artwork.id)}>Flag</SmallButton> : null}{actionNames.includes("reject") ? <SmallButton onClick={() => actions.rejectArtwork(artwork.id)}>Reject</SmallButton> : null}</ActionGroup>;
+}
+
+function UserStatusActionButtons({ user, actions }: { user: ApiUser; actions: AdminContext["actions"] }) {
+  const actionNames = getUserStatusActionNames(user);
+  return <ActionGroup>{actionNames.includes("activate") ? <SmallButton onClick={() => actions.updateUserStatus(user.id, "active")}>Activate</SmallButton> : null}{actionNames.includes("suspend") ? <SmallButton onClick={() => actions.updateUserStatus(user.id, "suspended")}>Suspend</SmallButton> : null}</ActionGroup>;
+}
+
+export function getApprovalRequirementRows(verification: AdminArtworkVerificationSummary) {
+  const requirements = verification.checks?.requirements;
+  if (Array.isArray(requirements) && requirements.length > 0) {
+    return requirements.map((requirement) => ({
+      code: requirement.code,
+      label: requirement.label,
+      passed: requirement.passed,
+      details: requirement.details ?? [],
+    }));
+  }
+
+  const checks = verification.checks ?? {};
+  return [
+    { code: "artist_verified", label: "Artist verified", passed: checks.artistVerified === true, details: [] },
+    { code: "metadata_complete", label: "Metadata complete", passed: checks.metadataValid === true, details: [] },
+    { code: "image_hash_generated", label: "Image hash generated", passed: checks.imageHashValid === true, details: [] },
+    { code: "duplicate_check_passed", label: "Duplicate check passed", passed: checks.duplicateCheckPassed === true, details: [] },
+  ];
+}
+
+function ApprovalChecks({ verification }: { artwork: ApiArtwork; verification: AdminArtworkVerificationSummary }) {
+  const rows = getApprovalRequirementRows(verification);
+  return (
+    <div className="rounded-md border border-zinc-200 p-3 text-sm">
+      <p className="font-medium text-zinc-950">Approval checks</p>
+      <div className="mt-2 grid gap-1 text-zinc-600 sm:grid-cols-2">
+        {rows.map((row) => <CheckRow key={row.code} label={row.label} value={row.passed} details={row.details} />)}
+      </div>
+    </div>
+  );
+}
+
+function CheckRow({ label, value, details }: { label: string; value: boolean; details?: string[] }) {
+  return <div className="grid gap-1"><div className="flex items-center justify-between gap-3"><span>{label}</span><span className={value ? "font-medium text-emerald-700" : "font-medium text-amber-700"}>{value ? "Ready" : "Needed"}</span></div>{!value && details?.length ? <p className="text-xs leading-5 text-zinc-500">{details.join(" ")}</p> : null}</div>;
+}
+
+function ActionGroup({ children, emptyMessage }: { children: ReactNode; emptyMessage?: string }) {
+  const hasActions = Array.isArray(children) ? children.some(Boolean) : Boolean(children);
+  return <div className="flex flex-wrap gap-2">{hasActions ? children : emptyMessage ? <NoActions message={emptyMessage} /> : null}</div>;
 }
 
 function Tabs<T extends string>({ values, active, onChange, labels = {} }: { values: readonly T[]; active: T; onChange: (value: T) => void; labels?: Partial<Record<T, string>> }) {
@@ -288,6 +408,10 @@ function Snapshot({ label, value }: { label: string; value: number }) {
 
 function Detail({ label, value }: { label: string; value: string }) {
   return <div className="flex justify-between gap-4"><span className="text-zinc-500">{label}</span><span className="text-right font-medium text-zinc-900">{value}</span></div>;
+}
+
+function NoActions({ message = "No available actions" }: { message?: string }) {
+  return <span className="rounded-md bg-zinc-50 px-3 py-2 text-sm text-zinc-500">{message}</span>;
 }
 
 function SmallButton({ onClick, children }: { onClick: () => void; children: ReactNode }) {

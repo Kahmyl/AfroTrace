@@ -16,6 +16,12 @@ export class BlockchainController {
     return this.blockchainService.createMintIntent(actor, artworkId, dto);
   }
 
+  @Post("artworks/:artworkId/mint")
+  @UseGuards(AuthGuard)
+  mintArtworkAsPlatform(@CurrentUser() actor: User, @Param("artworkId") artworkId: string, @Body() dto: CreateMintIntentDto) {
+    return this.blockchainService.mintArtworkAsPlatform(actor, artworkId, dto);
+  }
+
   @Post("mint-intents/:id/submit-transaction")
   @UseGuards(AuthGuard)
   submitMintTransaction(@CurrentUser() actor: User, @Param("id") id: string, @Body() dto: SubmitMintTransactionDto) {

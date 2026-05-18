@@ -5,6 +5,7 @@ import { api } from "../lib/api";
 import { useAuthStore } from "../lib/auth-store";
 import { useCartStore } from "../lib/cart-store";
 import { formatMoney, getArtistName, getPrimaryImage } from "../lib/artwork-view";
+import { toastError, toastSuccess } from "../lib/toast-store";
 
 export function CartPage() {
   const navigate = useNavigate();
@@ -20,8 +21,10 @@ export function CartPage() {
     mutationFn: () => api.createOrder(token ?? "", items.map((item) => item.id)),
     onSuccess: () => {
       clear();
+      toastSuccess("Order created.");
       navigate("/buyer/orders");
     },
+    onError: (error) => toastError(error, "Order could not be created."),
   });
 
   return (

@@ -28,6 +28,10 @@ Start the complete local stack through Docker:
 docker compose up --build
 ```
 
+The Node services run with the repository bind-mounted into `/workspace`, so API, worker, and web dev servers execute the current local source rather than a stale image copy.
+
+The local blockchain stack runs Hardhat on `localhost:8545`. Compose starts `blockchain-node`, runs the one-shot `blockchain-deploy` service, and writes the active local NFT contract address to `blockchain/deployments/localhost.json`. API and worker services read `CONTRACT_ADDRESS` first and fall back to that deployment file for local development.
+
 Service URLs:
 
 - Web: http://localhost:5174

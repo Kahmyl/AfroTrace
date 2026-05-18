@@ -1,4 +1,47 @@
+x-node-dev-service: &node-dev-service
+  build:
+    context: .
+    dockerfile: infrastructure/docker/node.Dockerfile
+  volumes:
+    - .:/workspace
+    - node-root-modules:/workspace/node_modules
+    - node-api-modules:/workspace/apps/api/node_modules
+    - node-web-modules:/workspace/apps/web/node_modules
+    - node-worker-modules:/workspace/apps/worker/node_modules
+    - node-shared-types-modules:/workspace/packages/shared-types/node_modules
+    - node-shared-utils-modules:/workspace/packages/shared-utils/node_modules
+    - node-blockchain-sdk-modules:/workspace/packages/blockchain-sdk/node_modules
+    - node-ui-modules:/workspace/packages/ui/node_modules
+    - node-hardhat-modules:/workspace/blockchain/node_modules
+
 services:
+  blockchain-node:
+    <<: *node-dev-service
+    command: pnpm --dir blockchain dev --hostname 0.0.0.0
+    ports:
+      - "8545:8545"
+    healthcheck:
+      test:
+        [
+          "CMD",
+          "node",
+          "-e",
+          "fetch('http://127.0.0.1:8545',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({jsonrpc:'2.0',id:1,method:'eth_chainId',params:[]})}).then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))",
+        ]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+
+  blockchain-deploy:
+    <<: *node-dev-service
+    command: pnpm --dir blockchain deploy:localhost
+    environment:
+      BLOCKCHAIN_RPC_URL: http://blockchain-node:8545
+    restart: "no"
+    depends_on:
+      blockchain-node:
+        condition: service_healthy
+
   postgres:
     image: pgvector/pgvector:pg16
     environment:
@@ -26,12 +69,12 @@ services:
       retries: 5
 
   api:
-    build:
-      context: .
-      dockerfile: infrastructure/docker/node.Dockerfile
+    <<: *node-dev-service
     command: pnpm --filter @afrotrace/api dev
     env_file:
       - .env.development
+    environment:
+      BLOCKCHAIN_RPC_URL: http://blockchain-node:8545
     ports:
       - "3000:3000"
     healthcheck:
@@ -52,14 +95,18 @@ services:
         condition: service_healthy
       ai-service:
         condition: service_started
+      blockchain-node:
+        condition: service_healthy
+      blockchain-deploy:
+        condition: service_completed_successfully
 
   worker:
-    build:
-      context: .
-      dockerfile: infrastructure/docker/node.Dockerfile
+    <<: *node-dev-service
     command: pnpm --filter @afrotrace/worker dev
     env_file:
       - .env.development
+    environment:
+      BLOCKCHAIN_RPC_URL: http://blockchain-node:8545
     depends_on:
       postgres:
         condition: service_healthy
@@ -67,6 +114,10 @@ services:
         condition: service_healthy
       ai-service:
         condition: service_started
+      blockchain-node:
+        condition: service_healthy
+      blockchain-deploy:
+        condition: service_completed_successfully
 
   ai-service:
     build:
@@ -89,9 +140,7 @@ services:
       retries: 10
 
   web:
-    build:
-      context: .
-      dockerfile: infrastructure/docker/node.Dockerfile
+    <<: *node-dev-service
     command: pnpm --filter @afrotrace/web dev --host 0.0.0.0
     env_file:
       - .env.development
@@ -114,3 +163,12 @@ services:
 
 volumes:
   postgres-data:
+  node-root-modules:
+  node-api-modules:
+  node-web-modules:
+  node-worker-modules:
+  node-shared-types-modules:
+  node-shared-utils-modules:
+  node-blockchain-sdk-modules:
+  node-ui-modules:
+  node-hardhat-modules:

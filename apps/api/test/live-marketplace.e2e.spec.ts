@@ -5,7 +5,7 @@ import { ArgumentsHost, Catch, HttpException, INestApplication, ValidationPipe }
 import { Test } from "@nestjs/testing";
 import request from "supertest";
 import { DataSource, Repository } from "typeorm";
-import { privateKeyToAccount } from "viem/accounts";
+import { generatePrivateKey, privateKeyToAccount } from "viem/accounts";
 import { API_GLOBAL_PREFIX } from "@afrotrace/shared-utils";
 import { ApiResponseInterceptor } from "../src/common/interceptors/api-response.interceptor";
 import { RequestContextInterceptor } from "../src/common/interceptors/request-context.interceptor";
@@ -18,6 +18,7 @@ import { User } from "../src/modules/users/entities/user.entity";
 import { UserRole } from "../src/modules/users/enums/user-role.enum";
 import { UserStatus } from "../src/modules/users/enums/user-status.enum";
 import { PasswordHasherService } from "../src/common/utils/password-hasher.service";
+import { cleanupLiveE2eData } from "./live-e2e-cleanup";
 
 const describeLive = process.env.RUN_LIVE_E2E === "1" ? describe : describe.skip;
 const api = `/${API_GLOBAL_PREFIX}`;
@@ -157,6 +158,9 @@ describeLive("live marketplace E2E", () => {
   }, 120000);
 
   afterAll(async () => {
+    if (dataSource?.isInitialized) {
+      await cleanupLiveE2eData(dataSource);
+    }
     await app?.close();
   });
 
@@ -207,7 +211,7 @@ describeLive("live marketplace E2E", () => {
     const buyerCannotListOwnedArt = await request(httpServer).get(`${api}/artworks/me/list`).set(auth(buyerToken)).expect(403);
     expectApiError(buyerCannotListOwnedArt.body, "ARTWORK_LIST_FORBIDDEN");
 
-    const walletAccount = privateKeyToAccount(`0x${"1".repeat(64)}`);
+    const walletAccount = privateKeyToAccount(generatePrivateKey());
     const nonceResponse = await request(httpServer).post(`${api}/wallets/nonce`).set(auth(buyerToken)).send({ walletAddress: walletAccount.address }).expect(201);
     const nonce = expectApiSuccess<{ walletAddress: string; nonce: string; message: string }>(nonceResponse.body);
     const signature = await walletAccount.signMessage({ message: nonce.message });

@@ -1,4 +1,6 @@
 import { createHash } from "node:crypto";
+import { existsSync, readFileSync } from "node:fs";
+import { resolve } from "node:path";
 import { Injectable, Logger, OnModuleDestroy } from "@nestjs/common";
 import { ConfigService } from "@nestjs/config";
 import { InjectQueue } from "@nestjs/bullmq";
@@ -75,7 +77,7 @@ export class BlockchainWorkerService implements OnModuleDestroy {
     }
 
     const currentBlock = await client.getBlockNumber();
-    const confirmations = Number(currentBlock - receipt.blockNumber);
+    const confirmations = Number(currentBlock - receipt.blockNumber + 1n);
     const requiredConfirmations = chainId === afroTraceChains.localhost.chainId ? afroTraceChains.localhost.confirmations : afroTraceChains.testnet.confirmations;
     const finalized = confirmations >= requiredConfirmations;
     await this.pool.query(
@@ -106,7 +108,7 @@ export class BlockchainWorkerService implements OnModuleDestroy {
 
   async indexContractEvents(job: Job<BlockchainJobData>) {
     const chainId = job.data.chainId ?? afroTraceChains.testnet.chainId;
-    const contractAddress = this.contractAddress();
+    const contractAddress = this.contractAddress(chainId);
     const client = this.publicClient(chainId);
     const cursor = await this.pool.query<{ last_processed_block: string }>(
       `SELECT last_processed_block FROM indexer_cursors WHERE chain_id = $1 AND contract_address = $2 AND event_group = 'artwork'`,
@@ -138,7 +140,7 @@ export class BlockchainWorkerService implements OnModuleDestroy {
   private async indexLogs(input: { chainId: number; fromBlock: bigint; toBlock: bigint; txHash?: `0x${string}` }) {
     const client = this.publicClient(input.chainId);
     const logs = await client.getLogs({
-      address: this.contractAddress() as `0x${string}`,
+      address: this.contractAddress(input.chainId) as `0x${string}`,
       fromBlock: input.fromBlock,
       toBlock: input.toBlock,
     });
@@ -158,7 +160,7 @@ export class BlockchainWorkerService implements OnModuleDestroy {
             ON CONFLICT (chain_id, tx_hash, log_index) DO NOTHING
             RETURNING id
           `,
-          [input.chainId, this.contractAddress(), decoded.eventName, log.transactionHash.toLowerCase(), log.blockNumber.toString(), log.logIndex, this.stringifyJson(decoded.args)],
+          [input.chainId, this.contractAddress(input.chainId), decoded.eventName, log.transactionHash.toLowerCase(), log.blockNumber.toString(), log.logIndex, this.stringifyJson(decoded.args)],
         );
         if (insertedEvent.rows.length > 0) {
           if (decoded.eventName === "ArtworkMinted") await this.applyArtworkMintedProjection(db, input.chainId, log, decoded.args as Record<string, unknown>);
@@ -210,7 +212,7 @@ export class BlockchainWorkerService implements OnModuleDestroy {
                       minted_at = COALESCE(artwork_nfts.minted_at, now()),
                       updated_at = now()
       `,
-      [mintIntent.artwork_id, chainId, this.contractAddress(), tokenId, creator, owner, metadataURI, metadataHash, royaltyBps, txHash],
+      [mintIntent.artwork_id, chainId, this.contractAddress(chainId), tokenId, creator, owner, metadataURI, metadataHash, royaltyBps, txHash],
     );
     await db.query(`UPDATE artworks SET mint_status = 'minted', provenance_status = 'anchored', current_owner_wallet_address = $2, updated_at = now() WHERE id = $1`, [mintIntent.artwork_id, owner]);
     await this.createBlockchainProvenance(db, mintIntent.artwork_id, "on_chain_mint", {
@@ -229,7 +231,7 @@ export class BlockchainWorkerService implements OnModuleDestroy {
     const tokenId = String(args.tokenId);
     const nft = await db.query<{ id: string; artwork_id: string }>(
       `SELECT id, artwork_id FROM artwork_nfts WHERE chain_id = $1 AND contract_address = $2 AND token_id = $3 FOR UPDATE`,
-      [chainId, this.contractAddress(), tokenId],
+      [chainId, this.contractAddress(chainId), tokenId],
     );
     const row = nft.rows[0];
     if (!row) return;
@@ -279,8 +281,28 @@ export class BlockchainWorkerService implements OnModuleDestroy {
     return createAfroTracePublicClient({ chainId, rpcUrl });
   }
 
-  private contractAddress(): string {
-    return normalizeAddress(this.config.getOrThrow<string>("CONTRACT_ADDRESS"));
+  private contractAddress(chainId: number): string {
+    const configuredAddress = this.config.get<string>("CONTRACT_ADDRESS");
+    return normalizeAddress(configuredAddress || this.deploymentContractAddress(chainId));
+  }
+
+  private deploymentContractAddress(chainId: number): string {
+    const chain = Object.values(afroTraceChains).find((candidate) => candidate.chainId === chainId);
+    const deploymentPath = chain ? this.resolveDeploymentPath(chain.deploymentFile) : null;
+    if (!deploymentPath) throw new Error("Artwork NFT contract address is not configured.");
+
+    const deployment = JSON.parse(readFileSync(deploymentPath, "utf8")) as { address?: string };
+    if (!deployment.address) throw new Error("Artwork NFT contract address is not configured.");
+    return deployment.address;
+  }
+
+  private resolveDeploymentPath(deploymentFile: string): string | null {
+    const candidates = [
+      resolve(process.cwd(), deploymentFile),
+      resolve(process.cwd(), "..", deploymentFile),
+      resolve(process.cwd(), "..", "..", deploymentFile),
+    ];
+    return candidates.find((candidate) => existsSync(candidate)) ?? null;
   }
 
   private requireTxHash(job: Job<BlockchainJobData>): `0x${string}` {

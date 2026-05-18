@@ -12,6 +12,7 @@ export const environmentSchema = z.object({
   JWT_ACCESS_TOKEN_TTL: z.string().default("15m"),
   JWT_REFRESH_TOKEN_TTL: z.string().default("30d"),
   BLOCKCHAIN_RPC_URL: z.string().url(),
+  BLOCKCHAIN_CHAIN_ID: z.coerce.number().int().positive().optional(),
   BLOCKCHAIN_PRIVATE_KEY: optionalSecretSchema,
   CONTRACT_ADDRESS: optionalSecretSchema,
   AI_SERVICE_URL: z.string().url(),
@@ -51,6 +52,7 @@ export const configuration = () => ({
   },
   blockchain: {
     rpcUrl: process.env.BLOCKCHAIN_RPC_URL,
+    chainId: process.env.BLOCKCHAIN_CHAIN_ID ? Number(process.env.BLOCKCHAIN_CHAIN_ID) : undefined,
     privateKey: process.env.BLOCKCHAIN_PRIVATE_KEY,
     contractAddress: process.env.CONTRACT_ADDRESS,
   },

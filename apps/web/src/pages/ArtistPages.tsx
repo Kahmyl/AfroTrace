@@ -2,10 +2,13 @@ import { useEffect, useState, type ReactNode } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link } from "react-router";
 import { CheckCircle2, FileImage, Plus, UserCheck, Wallet } from "lucide-react";
+import { MintIntentPanel } from "../components/MintIntentPanel";
 import { api, type ApiArtistProfile, type ApiArtwork } from "../lib/api";
 import { useAuthStore } from "../lib/auth-store";
 import { formatMoney } from "../lib/artwork-view";
 import { africanCountryOptions, regionsForCountry } from "../lib/geo-options";
+import { toastError, toastSuccess } from "../lib/toast-store";
+import { getConnectedWalletAccount, getInjectedEthereumProvider, requestWalletAccount, shortWalletAddress, signWalletMessage } from "../lib/wallet";
 
 type ProfileFormState = {
   displayName: string;
@@ -188,7 +191,11 @@ function ArtistProfileForm({ profile }: { profile?: ApiArtistProfile }) {
 
   const saveProfile = useMutation({
     mutationFn: () => (profile?.id ? api.updateArtistProfile(token ?? "", profile.id, form) : api.createArtistProfile(token ?? "", form)),
-    onSuccess: () => queryClient.invalidateQueries({ queryKey: ["artist-profile"] }),
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ["artist-profile"] });
+      toastSuccess("Profile saved.");
+    },
+    onError: (error) => toastError(error, "Profile could not be saved."),
   });
 
   return (
@@ -242,8 +249,10 @@ function CreateArtworkModal({ onClose }: { onClose: () => void }) {
     },
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ["artworks", "me"] });
+      toastSuccess("Artwork draft created.");
       onClose();
     },
+    onError: (error) => toastError(error, "Artwork could not be created."),
   });
 
   return (
@@ -284,7 +293,9 @@ function WalletPanel({ openWalletModal }: { openWalletModal: () => void }) {
       if (token && user) {
         setSession(token, { ...user, walletAddress: null });
       }
+      toastSuccess("Wallet unlinked.");
     },
+    onError: (error) => toastError(error, "Wallet could not be unlinked."),
   });
 
   return (
@@ -308,40 +319,85 @@ function WalletLinkModal({ onClose }: { onClose: () => void }) {
   const token = useAuthStore((state) => state.token);
   const user = useAuthStore((state) => state.user);
   const setSession = useAuthStore((state) => state.setSession);
-  const [walletAddress, setWalletAddress] = useState(user?.walletAddress ?? "");
+  const [selectedWallet, setSelectedWallet] = useState<string | null>(user?.walletAddress ?? null);
+  const [walletError, setWalletError] = useState<Error | null>(null);
+  const hasProvider = Boolean(getInjectedEthereumProvider());
+
+  useEffect(() => {
+    let active = true;
+
+    getConnectedWalletAccount()
+      .then((account) => {
+        if (active && account) {
+          setSelectedWallet(account);
+        }
+      })
+      .catch(() => undefined);
+
+    return () => {
+      active = false;
+    };
+  }, []);
+
+  async function chooseWallet() {
+    setWalletError(null);
+
+    try {
+      const walletAddress = await requestWalletAccount();
+      setSelectedWallet(walletAddress);
+    } catch (error) {
+      const normalizedError = error as Error;
+      setWalletError(normalizedError);
+      toastError(normalizedError, "Wallet selection failed.");
+    }
+  }
 
   const linkWallet = useMutation({
     mutationFn: async () => {
-      const ethereum = getEthereumProvider();
-      if (!ethereum) {
-        throw new Error("No browser wallet was detected.");
+      const walletAddress = selectedWallet ?? await requestWalletAccount();
+      if (!walletAddress) {
+        throw new Error("No wallet account was selected.");
       }
 
+      setSelectedWallet(walletAddress);
       const nonce = await api.walletNonce(token ?? "", walletAddress);
-      const signature = await ethereum.request<string>({
-        method: "personal_sign",
-        params: [nonce.message, nonce.walletAddress],
-      });
+      const signature = await signWalletMessage(nonce.message, nonce.walletAddress);
       return api.verifyWallet(token ?? "", { walletAddress: nonce.walletAddress, nonce: nonce.nonce, message: nonce.message, signature });
     },
     onSuccess: (result) => {
       if (token && user) {
         setSession(token, { ...user, walletAddress: result.walletAddress });
       }
+      toastSuccess("Wallet linked.");
       onClose();
     },
+    onError: (error) => toastError(error, "Wallet could not be linked."),
   });
 
   return (
     <Modal title="Link wallet" onClose={onClose}>
       <form onSubmit={(event) => { event.preventDefault(); linkWallet.mutate(); }} className="grid gap-4">
-        <Input label="Wallet address" value={walletAddress} onChange={setWalletAddress} />
-        <p className="text-sm leading-6 text-zinc-600">You will be asked to sign a wallet message. This links the wallet to your AfroTrace account and does not authorize a transaction.</p>
+        <div className="rounded-md border border-zinc-200 bg-zinc-50 p-4">
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div>
+              <p className="text-sm font-medium text-zinc-950">{selectedWallet ? "Wallet selected" : hasProvider ? "Choose a wallet account" : "Browser wallet unavailable"}</p>
+              {selectedWallet ? (
+                <p className="mt-2 break-all text-sm text-zinc-600">{shortWalletAddress(selectedWallet)} · {selectedWallet}</p>
+              ) : (
+                <p className="mt-2 text-sm leading-6 text-zinc-600">{hasProvider ? "AfroTrace will use the account selected in your wallet extension." : "Install or enable MetaMask to link a wallet."}</p>
+              )}
+            </div>
+            <button type="button" onClick={() => void chooseWallet()} disabled={!hasProvider || linkWallet.isPending} className="rounded-md border border-zinc-200 bg-white px-3 py-2 text-sm font-medium disabled:opacity-60">
+              {selectedWallet ? "Change wallet" : "Choose wallet"}
+            </button>
+          </div>
+        </div>
+        <p className="text-sm leading-6 text-zinc-600">After choosing the account, your wallet will ask you to sign an AfroTrace verification message. This proves ownership and does not authorize a transaction.</p>
         <div className="flex justify-end gap-2">
           <button type="button" onClick={onClose} className="rounded-md border border-zinc-200 bg-white px-3 py-2 text-sm font-medium">Cancel</button>
-          <SubmitButton pending={linkWallet.isPending}>{linkWallet.isPending ? "Waiting for signature" : "Sign and link"}</SubmitButton>
+          <SubmitButton pending={linkWallet.isPending} disabled={!hasProvider || !selectedWallet}>{linkWallet.isPending ? "Waiting for signature" : "Sign and link"}</SubmitButton>
         </div>
-        <StatusLine error={linkWallet.error} />
+        <StatusLine error={walletError ?? linkWallet.error} />
       </form>
     </Modal>
   );
@@ -350,26 +406,14 @@ function WalletLinkModal({ onClose }: { onClose: () => void }) {
 function ArtworkOperations({ artworks }: { artworks: ApiArtwork[] }) {
   const token = useAuthStore((state) => state.token);
   const queryClient = useQueryClient();
-  const mutate = useMutation({ mutationFn: (fn: () => Promise<unknown>) => fn(), onSuccess: () => queryClient.invalidateQueries({ queryKey: ["artworks", "me"] }) });
-  const mintIntent = useMutation({ mutationFn: (artworkId: string) => api.createMintIntent(token ?? "", artworkId), onSuccess: () => queryClient.invalidateQueries({ queryKey: ["artworks", "me"] }) });
-  const [txForms, setTxForms] = useState<Record<string, { mintIntentId: string; txHash: string; call: string }>>({});
-
-  const submitTx = useMutation({
-    mutationFn: (input: { mintIntentId: string; txHash: string }) => api.submitMintTransaction(token ?? "", input.mintIntentId, input.txHash),
-    onSuccess: () => queryClient.invalidateQueries({ queryKey: ["artworks", "me"] }),
+  const mutate = useMutation({
+    mutationFn: (input: { run: () => Promise<unknown>; success: string }) => input.run(),
+    onSuccess: (_result, input) => {
+      queryClient.invalidateQueries({ queryKey: ["artworks", "me"] });
+      toastSuccess(input.success);
+    },
+    onError: (error) => toastError(error, "Artwork action failed."),
   });
-
-  async function prepareMint(artworkId: string) {
-    const intent = await mintIntent.mutateAsync(artworkId);
-    setTxForms((forms) => ({
-      ...forms,
-      [artworkId]: {
-        mintIntentId: intent.mintIntentId,
-        txHash: "",
-        call: `${intent.functionName}(${intent.args.map((arg) => String(arg)).join(", ")})`,
-      },
-    }));
-  }
 
   if (artworks.length === 0) {
     return <p className="text-sm text-zinc-600">No artworks yet. Create your first draft when you are ready.</p>;
@@ -384,29 +428,14 @@ function ArtworkOperations({ artworks }: { artworks: ApiArtwork[] }) {
             <p className="text-sm text-zinc-600">{artwork.status} · {formatMoney(artwork.priceAmount, artwork.priceCurrency)}</p>
           </div>
           <div className="flex flex-wrap gap-2">
-            {artwork.status === "draft" ? <SmallButton onClick={() => mutate.mutate(() => api.submitArtwork(token ?? "", artwork.id))}>Submit review</SmallButton> : null}
-            {artwork.status === "pending_review" ? <SmallButton onClick={() => mutate.mutate(() => api.submitArtworkVerification(token ?? "", artwork.id))}>Submit verification</SmallButton> : null}
-            {artwork.status === "approved" ? <SmallButton onClick={() => mutate.mutate(() => api.listArtwork(token ?? "", artwork.id))}>List</SmallButton> : null}
-            {(artwork.status === "approved" || artwork.status === "listed") && artwork.mintStatus !== "minted" ? <SmallButton onClick={() => void prepareMint(artwork.id)}>Prepare mint</SmallButton> : null}
+            {artwork.status === "draft" ? <SmallButton onClick={() => mutate.mutate({ run: () => api.submitArtwork(token ?? "", artwork.id), success: "Artwork submitted for review." })}>Submit review</SmallButton> : null}
+            {artwork.status === "pending_review" ? <SmallButton onClick={() => mutate.mutate({ run: () => api.submitArtworkVerification(token ?? "", artwork.id), success: "Verification submitted." })}>Submit verification</SmallButton> : null}
+            {artwork.status === "approved" ? <SmallButton onClick={() => mutate.mutate({ run: () => api.listArtwork(token ?? "", artwork.id), success: "Artwork listed." })}>List</SmallButton> : null}
           </div>
-          {txForms[artwork.id] ? (
-            <div className="basis-full rounded-md bg-zinc-50 p-3 text-xs text-zinc-600">
-              <p className="font-medium text-zinc-900">Mint transaction payload</p>
-              <p className="mt-2 break-all">{txForms[artwork.id].call}</p>
-              <div className="mt-3 flex flex-wrap gap-2">
-                <input
-                  value={txForms[artwork.id].txHash}
-                  onChange={(event) => setTxForms((forms) => ({ ...forms, [artwork.id]: { ...(forms[artwork.id] ?? txForms[artwork.id]), txHash: event.target.value } }))}
-                  placeholder="Submitted tx hash"
-                  className="min-w-0 flex-1 rounded-md border border-zinc-200 px-3 py-2 text-sm sm:min-w-80"
-                />
-                <SmallButton onClick={() => submitTx.mutate({ mintIntentId: txForms[artwork.id].mintIntentId, txHash: txForms[artwork.id].txHash })}>Submit tx</SmallButton>
-              </div>
-            </div>
-          ) : null}
+          <div className="basis-full"><MintIntentPanel artwork={artwork} invalidateQueryKeys={[["artworks", "me"]]} /></div>
         </div>
       ))}
-      <StatusLine error={mutate.error ?? mintIntent.error ?? submitTx.error} success={mintIntent.isSuccess ? "Mint intent created" : submitTx.isSuccess ? "Mint transaction submitted" : undefined} />
+      <StatusLine error={mutate.error} />
     </div>
   );
 }
@@ -430,10 +459,6 @@ function normalizeCountryValue(value?: string | null) {
 
   const match = africanCountryOptions.find((country) => country.code === value || country.name.toLowerCase() === value.toLowerCase());
   return match?.code ?? defaultProfileForm.country;
-}
-
-function getEthereumProvider() {
-  return (window as unknown as { ethereum?: { request: <T>(input: { method: string; params?: unknown[] }) => Promise<T> } }).ethereum;
 }
 
 function ArtistFrame({ title, eyebrow, children }: { title: string; eyebrow: string; children: ReactNode }) {
@@ -476,8 +501,8 @@ function FileInput({ label, onChange }: { label: string; onChange: (file: File |
   return <label className="block text-sm"><span className="font-medium text-zinc-800">{label}</span><input required type="file" accept="image/*" onChange={(event) => onChange(event.target.files?.[0] ?? null)} className="mt-2 w-full rounded-md border border-zinc-200 px-3 py-2 text-sm" /></label>;
 }
 
-function SubmitButton({ pending, children }: { pending: boolean; children: ReactNode }) {
-  return <button type="submit" disabled={pending} className="rounded-md bg-zinc-950 px-3 py-2 text-sm font-medium text-white disabled:opacity-60">{pending ? "Saving" : children}</button>;
+function SubmitButton({ pending, disabled = false, children }: { pending: boolean; disabled?: boolean; children: ReactNode }) {
+  return <button type="submit" disabled={pending || disabled} className="rounded-md bg-zinc-950 px-3 py-2 text-sm font-medium text-white disabled:opacity-60">{children}</button>;
 }
 
 function SmallButton({ onClick, children }: { onClick: () => void; children: ReactNode }) {

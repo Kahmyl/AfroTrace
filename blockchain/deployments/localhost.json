@@ -1,1 +1,8 @@
-{}
+{
+  "contractName": "AfroTraceArtwork",
+  "address": "0x5fbdb2315678afecb367f032d93f642f64180aa3",
+  "chainId": 31337,
+  "network": "localhost",
+  "deployedBy": "0xf39fd6e51aad88f6f4ce6ab8827279cfffb92266",
+  "deployedAt": "2026-05-18T09:11:21.741Z"
+}

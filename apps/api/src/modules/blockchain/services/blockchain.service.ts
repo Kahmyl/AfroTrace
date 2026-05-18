@@ -3,12 +3,13 @@ import { InjectQueue } from "@nestjs/bullmq";
 import { InjectRepository } from "@nestjs/typeorm";
 import type { Queue } from "bullmq";
 import { Repository } from "typeorm";
-import { afroTraceArtworkAbi, createAfroTracePublicClient, normalizeAddress } from "@afrotrace/blockchain-sdk";
+import { afroTraceArtworkAbi, createAfroTracePublicClient, createAfroTraceWalletClient, normalizeAddress } from "@afrotrace/blockchain-sdk";
 import { TransactionManagerService } from "../../../common/transactions/transaction-manager.service";
 import { Artwork } from "../../artworks/entities/artwork.entity";
 import { ArtworkStatus } from "../../artworks/enums/artwork-status.enum";
 import { User } from "../../users/entities/user.entity";
 import { UserRole } from "../../users/enums/user-role.enum";
+import { UserStatus } from "../../users/enums/user-status.enum";
 import { ArtworkNft } from "../entities/artwork-nft.entity";
 import { BlockchainTransaction } from "../entities/blockchain-transaction.entity";
 import { MintIntent } from "../entities/mint-intent.entity";
@@ -108,6 +109,43 @@ export class BlockchainService {
     };
   }
 
+  async mintArtworkAsPlatform(actor: User, artworkId: string, input: { chainId?: number; royaltyBps?: number }) {
+    if (actor.role !== UserRole.Admin || actor.status === UserStatus.Suspended) {
+      throw new ForbiddenException({ code: "ADMIN_ROLE_REQUIRED", message: "Only active admins can mint artwork with the platform minter." });
+    }
+
+    const mintIntent = await this.getOrCreatePlatformMintIntent(actor, artworkId, input);
+    const privateKey = this.blockchainConfig.getMinterPrivateKey();
+    const walletClient = createAfroTraceWalletClient({
+      chainId: mintIntent.chainId,
+      rpcUrl: this.blockchainConfig.getRpcUrl(mintIntent.chainId),
+      privateKey,
+    });
+
+    const txHash = await walletClient.writeContract({
+      address: mintIntent.contractAddress as `0x${string}`,
+      abi: afroTraceArtworkAbi,
+      functionName: "mintArtwork",
+      args: [
+        mintIntent.ownerWalletAddress as `0x${string}`,
+        mintIntent.creatorWalletAddress as `0x${string}`,
+        mintIntent.metadataUri,
+        mintIntent.metadataHash as `0x${string}`,
+        BigInt(mintIntent.royaltyBps),
+      ],
+    });
+
+    await this.submitMintTransaction(actor, mintIntent.id, txHash);
+
+    return {
+      mintIntentId: mintIntent.id,
+      txHash,
+      status: "tx_submitted",
+      chainId: mintIntent.chainId,
+      contractAddress: mintIntent.contractAddress,
+    };
+  }
+
   async submitMintTransaction(actor: User, mintIntentId: string, txHash: `0x${string}`) {
     const normalizedTxHash = txHash.toLowerCase() as `0x${string}`;
     const mintIntent = await this.mintIntentRepository.findOne({ where: { id: mintIntentId } });
@@ -196,5 +234,37 @@ export class BlockchainService {
       indexedOwner: nft.currentOwnerWalletAddress,
       chainOwner: chainOwner ? normalizeAddress(chainOwner) : null,
     };
+  }
+
+  private async getOrCreatePlatformMintIntent(actor: User, artworkId: string, input: { chainId?: number; royaltyBps?: number }) {
+    const chain = this.blockchainConfig.getSupportedChain(input.chainId);
+    const contractAddress = this.blockchainConfig.getContractAddress(chain.chainId);
+    const existingIntent = await this.mintIntentRepository
+      .createQueryBuilder("mintIntent")
+      .where("mintIntent.artwork_id = :artworkId", { artworkId })
+      .andWhere("mintIntent.chain_id = :chainId", { chainId: chain.chainId })
+      .andWhere("mintIntent.contract_address = :contractAddress", { contractAddress })
+      .andWhere("mintIntent.status IN (:...statuses)", { statuses: ACTIVE_MINT_INTENT_STATUSES })
+      .getOne();
+
+    if (existingIntent?.status === "created") return existingIntent;
+    if (existingIntent) {
+      throw new BadRequestException({ code: "MINT_INTENT_ACTIVE", message: "Artwork already has an active mint transaction." });
+    }
+
+    await this.createMintIntent(actor, artworkId, input);
+    const createdIntent = await this.mintIntentRepository
+      .createQueryBuilder("mintIntent")
+      .where("mintIntent.artwork_id = :artworkId", { artworkId })
+      .andWhere("mintIntent.chain_id = :chainId", { chainId: chain.chainId })
+      .andWhere("mintIntent.contract_address = :contractAddress", { contractAddress })
+      .andWhere("mintIntent.status = :status", { status: "created" })
+      .orderBy("mintIntent.createdAt", "DESC")
+      .getOne();
+
+    if (!createdIntent) {
+      throw new BadRequestException({ code: "MINT_INTENT_NOT_CREATED", message: "Mint intent could not be created." });
+    }
+    return createdIntent;
   }
 }

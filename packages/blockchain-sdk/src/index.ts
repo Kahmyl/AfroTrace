@@ -1,7 +1,13 @@
-import { createPublicClient, http, keccak256, parseAbiItem, toBytes, type Address, type Chain } from "viem";
+import { createPublicClient, createWalletClient, http, keccak256, parseAbiItem, toBytes, type Address, type Chain } from "viem";
 import { hardhat, sepolia } from "viem/chains";
+import { privateKeyToAccount, type PrivateKeyAccount } from "viem/accounts";
 
 export const afroTraceArtworkAbi = [
+  {
+    type: "constructor",
+    inputs: [{ name: "admin", type: "address" }],
+    stateMutability: "nonpayable",
+  },
   {
     type: "function",
     name: "MINTER_ROLE",
@@ -74,6 +80,17 @@ export const afroTraceArtworkAbi = [
     stateMutability: "view",
     inputs: [{ name: "tokenId", type: "uint256" }],
     outputs: [{ name: "", type: "string" }],
+  },
+  {
+    type: "function",
+    name: "transferFrom",
+    stateMutability: "nonpayable",
+    inputs: [
+      { name: "from", type: "address" },
+      { name: "to", type: "address" },
+      { name: "tokenId", type: "uint256" },
+    ],
+    outputs: [],
   },
   {
     type: "event",
@@ -176,6 +193,18 @@ export function createAfroTracePublicClient(input: { chainId: number; rpcUrl: st
     chain: getViemChain(input.chainId),
     transport: http(input.rpcUrl),
   });
+}
+
+export function createAfroTraceWalletClient(input: { chainId: number; rpcUrl: string; privateKey: `0x${string}` }) {
+  return createWalletClient({
+    account: privateKeyToAccount(input.privateKey),
+    chain: getViemChain(input.chainId),
+    transport: http(input.rpcUrl),
+  });
+}
+
+export function accountFromPrivateKey(privateKey: `0x${string}`): PrivateKeyAccount {
+  return privateKeyToAccount(privateKey);
 }
 
 export function canonicalizeJson(value: unknown): string {

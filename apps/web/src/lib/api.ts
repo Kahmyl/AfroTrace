@@ -148,12 +148,28 @@ export type ApiArtworkVerificationSummary = {
     adminNotes?: string | null;
   } | null;
   metadataValidation?: {
+    titleValid?: boolean;
+    descriptionValid?: boolean;
+    categoryValid?: boolean;
+    imageValid?: boolean;
+    priceValid?: boolean;
+    culturalClaimsReviewed?: boolean;
+    aiMetadataReviewed?: boolean;
     validationErrors?: string[];
   } | null;
   imageHashes?: Array<{ id: string; sha256Hash: string; perceptualHash?: string | null; imageUrl: string }>;
   duplicateCheck?: { id: string; status: string; matchedArtworks?: Array<Record<string, unknown>> } | null;
   provenance?: ApiProvenanceRecord[];
-  checks?: Record<string, unknown>;
+  checks?: {
+    metadataValid?: boolean;
+    imageHashValid?: boolean;
+    duplicateCheckPassed?: boolean;
+    artistVerified?: boolean;
+    score?: number;
+    canApprove?: boolean;
+    requirements?: Array<{ code: string; label: string; passed: boolean; details?: string[] }>;
+    blockingReasons?: string[];
+  } & Record<string, unknown>;
 };
 
 export type ApiOrder = {
@@ -228,6 +244,22 @@ type RequestOptions = RequestInit & {
   token?: string | null;
 };
 
+export class ApiRequestError extends Error {
+  status: number;
+  payload: unknown;
+
+  constructor(message: string, status: number, payload: unknown) {
+    super(message);
+    this.name = "ApiRequestError";
+    this.status = status;
+    this.payload = payload;
+  }
+}
+
+export function isUnauthorizedError(error: unknown) {
+  return error instanceof ApiRequestError && error.status === 401;
+}
+
 function unwrapApiResponse<T>(payload: unknown): T {
   if (payload && typeof payload === "object" && "success" in payload && "data" in payload) {
     return (payload as { data: T }).data;
@@ -263,7 +295,7 @@ async function request<T>(path: string, options: RequestOptions = {}): Promise<T
         : payload && typeof payload === "object" && "error" in payload && typeof (payload as { error?: { message?: unknown } }).error?.message === "string"
           ? String((payload as { error: { message: string } }).error.message)
         : `Request failed with status ${response.status}`;
-    throw new Error(message);
+    throw new ApiRequestError(message, response.status, payload);
   }
 
   return unwrapApiResponse<T>(payload);
@@ -468,6 +500,14 @@ export const api = {
 
   createMintIntent(token: string, artworkId: string, input: { chainId?: number; royaltyBps?: number } = {}) {
     return request<ApiMintIntent>(`/blockchain/artworks/${artworkId}/mint-intents`, {
+      method: "POST",
+      token,
+      body: JSON.stringify(input),
+    });
+  },
+
+  mintArtworkAsPlatform(token: string, artworkId: string, input: { chainId?: number; royaltyBps?: number } = {}) {
+    return request<{ mintIntentId: string; txHash: string; status: string; chainId: number; contractAddress: string }>(`/blockchain/artworks/${artworkId}/mint`, {
       method: "POST",
       token,
       body: JSON.stringify(input),

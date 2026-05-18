@@ -5,6 +5,7 @@
   "type": "commonjs",
   "scripts": {
     "build": "hardhat compile",
+    "deploy:localhost": "hardhat run scripts/deploy.ts --network localhost",
     "dev": "hardhat node",
     "lint": "eslint -c ../eslint.config.mjs scripts tests --ext .ts",
     "test": "hardhat test",
@@ -19,6 +20,7 @@
     "@types/node": "^22.15.19",
     "chai": "^4.5.0",
     "hardhat": "^2.24.0",
+    "ts-node": "^10.9.2",
     "typescript": "^5.8.3"
   }
 }
