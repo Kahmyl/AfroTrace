@@ -1,0 +1,12 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 900" role="img" aria-label="Abstract marketplace portrait artwork">
+  <rect width="1200" height="900" fill="#e0f2fe"/>
+  <rect y="560" width="1200" height="340" fill="#134e4a"/>
+  <circle cx="330" cy="360" r="130" fill="#92400e"/>
+  <path d="M160 780c45-185 295-185 340 0z" fill="#0f172a"/>
+  <rect x="650" y="210" width="350" height="430" rx="26" fill="#f97316"/>
+  <rect x="700" y="260" width="250" height="70" rx="12" fill="#fef3c7"/>
+  <rect x="700" y="370" width="250" height="70" rx="12" fill="#fef3c7"/>
+  <rect x="700" y="480" width="250" height="70" rx="12" fill="#fef3c7"/>
+  <circle cx="270" cy="330" r="28" fill="#111827"/>
+  <circle cx="390" cy="330" r="28" fill="#111827"/>
+</svg>

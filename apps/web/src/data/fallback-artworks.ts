@@ -1,0 +1,70 @@
+import type { ApiArtwork } from "../lib/api";
+
+export const fallbackArtworks: ApiArtwork[] = [
+  {
+    id: "77777777-7777-4777-8777-777777777774",
+    title: "Kente Memory",
+    description: "A public textile listing anchored in Akan weaving history and reviewed provenance.",
+    priceAmount: 350000,
+    priceCurrency: "USD",
+    originCountry: "Ghana",
+    originRegion: "Ashanti",
+    culture: "Akan",
+    materials: "Natural dye, cotton, archival substrate",
+    yearCreated: 2025,
+    artist: { id: "55555555-5555-4555-8555-555555555555", displayName: "Ama Mensah Studio", verificationStatus: "verified" },
+    media: [
+      {
+        id: "fallback-kente",
+        secureUrl: "/demo-artwork/textile-1.svg",
+        thumbnailUrl: "/demo-artwork/textile-1.svg",
+        isPrimary: true,
+      },
+    ],
+    categoryMaps: [{ category: { id: "textile", name: "Textile", slug: "textile" } }],
+  },
+  {
+    id: "demo-mask-001",
+    title: "Guardian Form",
+    description: "A carved study with review-ready metadata for origin, material, and artist narrative.",
+    priceAmount: 180000,
+    priceCurrency: "USD",
+    originCountry: "Nigeria",
+    originRegion: "Lagos",
+    culture: "Yoruba",
+    materials: "Wood, pigment",
+    yearCreated: 2024,
+    artist: { id: "artist-yoruba", displayName: "Tunde Okafor", verificationStatus: "verified" },
+    media: [
+      {
+        id: "fallback-mask",
+        secureUrl: "/demo-artwork/mask-1.svg",
+        thumbnailUrl: "/demo-artwork/mask-1.svg",
+        isPrimary: true,
+      },
+    ],
+    categoryMaps: [{ category: { id: "mask", name: "Mask", slug: "mask" } }],
+  },
+  {
+    id: "demo-photo-001",
+    title: "Market Day Portrait",
+    description: "A documentary edition connecting buyer discovery with transparent ownership state.",
+    priceAmount: 90000,
+    priceCurrency: "USD",
+    originCountry: "Senegal",
+    originRegion: "Dakar",
+    culture: "Wolof",
+    materials: "Archival pigment print",
+    yearCreated: 2025,
+    artist: { id: "artist-dakar", displayName: "Awa Diop", verificationStatus: "verified" },
+    media: [
+      {
+        id: "fallback-photo",
+        secureUrl: "/demo-artwork/photo-1.svg",
+        thumbnailUrl: "/demo-artwork/photo-1.svg",
+        isPrimary: true,
+      },
+    ],
+    categoryMaps: [{ category: { id: "photography", name: "Photography", slug: "photography" } }],
+  },
+];

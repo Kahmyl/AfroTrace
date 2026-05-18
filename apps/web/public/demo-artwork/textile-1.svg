@@ -1,0 +1,17 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 900" role="img" aria-label="Abstract woven textile artwork">
+  <rect width="1200" height="900" fill="#0f5132"/>
+  <g opacity=".95">
+    <rect x="0" y="0" width="1200" height="150" fill="#f5c542"/>
+    <rect x="0" y="300" width="1200" height="150" fill="#b91c1c"/>
+    <rect x="0" y="600" width="1200" height="150" fill="#f5c542"/>
+  </g>
+  <g fill="none" stroke="#111827" stroke-width="18" opacity=".35">
+    <path d="M0 90h1200M0 240h1200M0 390h1200M0 540h1200M0 690h1200M0 840h1200"/>
+    <path d="M80 0v900M240 0v900M400 0v900M560 0v900M720 0v900M880 0v900M1040 0v900"/>
+  </g>
+  <g fill="#fff7ed" opacity=".85">
+    <circle cx="220" cy="230" r="70"/>
+    <circle cx="600" cy="450" r="90"/>
+    <circle cx="980" cy="670" r="70"/>
+  </g>
+</svg>

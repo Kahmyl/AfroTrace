@@ -1,0 +1,21 @@
+{
+  "compilerOptions": {
+    "target": "ES2022",
+    "module": "NodeNext",
+    "moduleResolution": "NodeNext",
+    "strict": true,
+    "esModuleInterop": true,
+    "skipLibCheck": true,
+    "forceConsistentCasingInFileNames": true,
+    "resolveJsonModule": true,
+    "declaration": true,
+    "sourceMap": true,
+    "baseUrl": ".",
+    "paths": {
+      "@afrotrace/shared-types": ["packages/shared-types/src"],
+      "@afrotrace/shared-utils": ["packages/shared-utils/src"],
+      "@afrotrace/blockchain-sdk": ["packages/blockchain-sdk/src"],
+      "@afrotrace/ui": ["packages/ui/src"]
+    }
+  }
+}

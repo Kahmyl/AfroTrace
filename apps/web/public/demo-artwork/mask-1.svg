@@ -1,0 +1,12 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 900" role="img" aria-label="Abstract carved mask artwork">
+  <rect width="1200" height="900" fill="#1f2937"/>
+  <ellipse cx="600" cy="445" rx="270" ry="350" fill="#a16207"/>
+  <path d="M420 185c75-90 285-90 360 0l-85 80H505z" fill="#f59e0b"/>
+  <ellipse cx="505" cy="400" rx="58" ry="42" fill="#111827"/>
+  <ellipse cx="695" cy="400" rx="58" ry="42" fill="#111827"/>
+  <path d="M600 440l-70 150h140z" fill="#7c2d12"/>
+  <path d="M505 660c65 45 125 45 190 0" fill="none" stroke="#111827" stroke-width="26" stroke-linecap="round"/>
+  <g fill="none" stroke="#fde68a" stroke-width="20" opacity=".85">
+    <path d="M360 210l-120-80M840 210l120-80M335 480H170M865 480h165"/>
+  </g>
+</svg>

@@ -1,0 +1,18 @@
+{
+  "extends": "../../tsconfig.base.json",
+  "compilerOptions": {
+    "module": "CommonJS",
+    "moduleResolution": "Node",
+    "outDir": "dist",
+    "rootDir": "src",
+    "experimentalDecorators": true,
+    "emitDecoratorMetadata": true,
+    "declaration": false,
+    "baseUrl": "../..",
+    "paths": {
+      "@afrotrace/blockchain-sdk": ["packages/blockchain-sdk/dist/index.d.ts"],
+      "@afrotrace/shared-utils": ["packages/shared-utils/dist/index.d.ts"]
+    }
+  },
+  "include": ["src/**/*.ts"]
+}
