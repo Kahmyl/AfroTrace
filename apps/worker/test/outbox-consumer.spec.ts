@@ -48,4 +48,26 @@ describe("OutboxConsumerService", () => {
     expect(query.mock.calls[0][0]).toContain("last_error = $2");
     expect(query.mock.calls[0][1]).toEqual(["evt_2", "handler failed", 4]);
   });
+
+  it("recovers stale processing locks before claiming events", async () => {
+    const service = new OutboxConsumerService(
+      {
+        getOrThrow: jest.fn().mockReturnValue("postgres://example"),
+        get: jest.fn().mockReturnValue("false"),
+      } as never,
+      { handle: jest.fn() } as never,
+    );
+    const query = jest
+      .fn()
+      .mockResolvedValueOnce(undefined)
+      .mockResolvedValueOnce(undefined)
+      .mockResolvedValueOnce({ rows: [] })
+      .mockResolvedValueOnce(undefined);
+    const client = { query } as never;
+
+    await (service as never as { claimBatch: (client: unknown) => Promise<unknown[]> }).claimBatch(client);
+
+    expect(query.mock.calls[1][0]).toContain("processing lock expired");
+    expect(query.mock.calls[2][0]).toContain("FOR UPDATE SKIP LOCKED");
+  });
 });

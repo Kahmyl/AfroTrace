@@ -1,4 +1,4 @@
-import { ArgumentsHost, Catch, ExceptionFilter, HttpException, HttpStatus } from "@nestjs/common";
+import { ArgumentsHost, Catch, ExceptionFilter, HttpException, HttpStatus, Logger } from "@nestjs/common";
 import { ErrorCodes } from "../exceptions/error-codes";
 import type { ApiErrorResponse } from "../http/api-response.interface";
 import type { RequestContextRequest } from "../request-context/request-context.types";
@@ -15,6 +15,8 @@ function readExceptionBody(exception: HttpException): { code?: string; message?:
 
 @Catch()
 export class HttpExceptionFilter implements ExceptionFilter {
+  private readonly logger = new Logger(HttpExceptionFilter.name);
+
   catch(exception: unknown, host: ArgumentsHost): void {
     const http = host.switchToHttp();
     const request = http.getRequest<RequestContextRequest>();
@@ -23,8 +25,9 @@ export class HttpExceptionFilter implements ExceptionFilter {
     const status = isHttpException ? exception.getStatus() : HttpStatus.INTERNAL_SERVER_ERROR;
     const exceptionBody = isHttpException ? readExceptionBody(exception) : {};
     const message =
-      exceptionBody.message ??
-      (exception instanceof Error ? exception.message : "Internal server error");
+      status === HttpStatus.INTERNAL_SERVER_ERROR
+        ? "Internal server error"
+        : exceptionBody.message ?? (exception instanceof Error ? exception.message : "Request failed");
 
     const body: ApiErrorResponse = {
       success: false,
@@ -37,6 +40,30 @@ export class HttpExceptionFilter implements ExceptionFilter {
       },
       requestId: request.requestId ?? "req_unavailable",
     };
+
+    if (status >= HttpStatus.INTERNAL_SERVER_ERROR) {
+      this.logger.error({
+        message: "Unhandled API exception",
+        requestId: request.requestId,
+        correlationId: request.correlationId,
+        method: request.method,
+        path: request.path,
+        actorId: request.actorId,
+        error: exception instanceof Error ? exception.message : String(exception),
+        stack: exception instanceof Error && process.env.NODE_ENV !== "production" ? exception.stack : undefined,
+      });
+    } else if (status === HttpStatus.TOO_MANY_REQUESTS || status === HttpStatus.UNAUTHORIZED || status === HttpStatus.FORBIDDEN) {
+      this.logger.warn({
+        message: "API request rejected",
+        requestId: request.requestId,
+        correlationId: request.correlationId,
+        method: request.method,
+        path: request.path,
+        actorId: request.actorId,
+        statusCode: status,
+        code: body.error.code,
+      });
+    }
 
     response.status(status).json(body);
   }

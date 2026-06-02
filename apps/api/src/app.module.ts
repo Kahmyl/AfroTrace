@@ -1,9 +1,12 @@
 import { BullModule } from "@nestjs/bullmq";
 import { Module } from "@nestjs/common";
 import { ConfigModule, ConfigService } from "@nestjs/config";
+import { APP_GUARD } from "@nestjs/core";
 import { ThrottlerModule } from "@nestjs/throttler";
 import { TypeOrmModule } from "@nestjs/typeorm";
 import { LoggerModule } from "nestjs-pino";
+import { RateLimitGuard } from "./common/guards/rate-limit.guard";
+import { MetricsModule } from "./common/metrics/metrics.module";
 import { configuration, validateEnvironment } from "./config/configuration";
 import { DatabaseModule } from "./database/database.module";
 import { typeOrmConfig } from "./database/typeorm.config";
@@ -15,6 +18,8 @@ import { ArtworksModule } from "./modules/artworks/artworks.module";
 import { AuthModule } from "./modules/auth/auth.module";
 import { BlockchainModule } from "./modules/blockchain/blockchain.module";
 import { HealthModule } from "./modules/health/health.module";
+import { IntelligenceModule } from "./modules/intelligence/intelligence.module";
+import { OpsModule } from "./modules/ops/ops.module";
 import { OrdersModule } from "./modules/orders/orders.module";
 import { PaymentsModule } from "./modules/payments/payments.module";
 import { ProvenanceModule } from "./modules/provenance/provenance.module";
@@ -27,6 +32,7 @@ import { WalletsModule } from "./modules/wallets/wallets.module";
 @Module({
   imports: [
     ConfigModule.forRoot({ isGlobal: true, load: [configuration], validate: validateEnvironment }),
+    MetricsModule,
     LoggerModule.forRoot(),
     ThrottlerModule.forRoot([{ ttl: 60000, limit: 100 }]),
     TypeOrmModule.forRootAsync({
@@ -51,11 +57,19 @@ import { WalletsModule } from "./modules/wallets/wallets.module";
     VerificationModule,
     RoyaltiesModule,
     BlockchainModule,
+    IntelligenceModule,
     AdminModule,
     AiModule,
     AuditModule,
     StorageModule,
     HealthModule,
+    OpsModule,
+  ],
+  providers: [
+    {
+      provide: APP_GUARD,
+      useClass: RateLimitGuard,
+    },
   ],
 })
 export class AppModule {}

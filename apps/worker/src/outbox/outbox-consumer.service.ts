@@ -7,6 +7,7 @@ import type { OutboxEventRecord } from "./outbox-event.types";
 const batchSize = 25;
 const pollIntervalMs = 5_000;
 const maxAttempts = 5;
+const stuckProcessingLockMs = 10 * 60 * 1000;
 
 @Injectable()
 export class OutboxConsumerService implements OnModuleInit, OnModuleDestroy {
@@ -69,6 +70,7 @@ export class OutboxConsumerService implements OnModuleInit, OnModuleDestroy {
     await client.query("BEGIN");
 
     try {
+      await this.recoverStuckProcessing(client);
       const result = await client.query<OutboxEventRecord>(
         `
           WITH claimed AS (
@@ -99,6 +101,21 @@ export class OutboxConsumerService implements OnModuleInit, OnModuleDestroy {
       await client.query("ROLLBACK");
       throw error;
     }
+  }
+
+  private async recoverStuckProcessing(client: PoolClient): Promise<void> {
+    await client.query(
+      `
+        UPDATE outbox_events
+        SET status = 'failed',
+            locked_at = NULL,
+            last_error = COALESCE(last_error, 'processing lock expired'),
+            available_at = now()
+        WHERE status = 'processing'
+          AND locked_at < now() - ($1 || ' milliseconds')::interval
+      `,
+      [stuckProcessingLockMs],
+    );
   }
 
   private async processEvent(event: OutboxEventRecord): Promise<void> {

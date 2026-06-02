@@ -1,4 +1,6 @@
 import { Body, Controller, Get, Param, Post, UseGuards } from "@nestjs/common";
+import { IdempotencyKey } from "../../../common/decorators/idempotency-key.decorator";
+import { requireIdempotencyKey } from "../../../common/idempotency/require-idempotency-key";
 import { CurrentUser } from "../../auth/decorators/current-user.decorator";
 import { AuthGuard } from "../../auth/guards/auth.guard";
 import { User } from "../../users/entities/user.entity";
@@ -12,19 +14,22 @@ export class BlockchainController {
 
   @Post("artworks/:artworkId/mint-intents")
   @UseGuards(AuthGuard)
-  createMintIntent(@CurrentUser() actor: User, @Param("artworkId") artworkId: string, @Body() dto: CreateMintIntentDto) {
+  createMintIntent(@CurrentUser() actor: User, @Param("artworkId") artworkId: string, @Body() dto: CreateMintIntentDto, @IdempotencyKey() idempotencyKey?: string) {
+    requireIdempotencyKey(idempotencyKey);
     return this.blockchainService.createMintIntent(actor, artworkId, dto);
   }
 
   @Post("artworks/:artworkId/mint")
   @UseGuards(AuthGuard)
-  mintArtworkAsPlatform(@CurrentUser() actor: User, @Param("artworkId") artworkId: string, @Body() dto: CreateMintIntentDto) {
+  mintArtworkAsPlatform(@CurrentUser() actor: User, @Param("artworkId") artworkId: string, @Body() dto: CreateMintIntentDto, @IdempotencyKey() idempotencyKey?: string) {
+    requireIdempotencyKey(idempotencyKey);
     return this.blockchainService.mintArtworkAsPlatform(actor, artworkId, dto);
   }
 
   @Post("mint-intents/:id/submit-transaction")
   @UseGuards(AuthGuard)
-  submitMintTransaction(@CurrentUser() actor: User, @Param("id") id: string, @Body() dto: SubmitMintTransactionDto) {
+  submitMintTransaction(@CurrentUser() actor: User, @Param("id") id: string, @Body() dto: SubmitMintTransactionDto, @IdempotencyKey() idempotencyKey?: string) {
+    requireIdempotencyKey(idempotencyKey);
     return this.blockchainService.submitMintTransaction(actor, id, dto.txHash);
   }
 

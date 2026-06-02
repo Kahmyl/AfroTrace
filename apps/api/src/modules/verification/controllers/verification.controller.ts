@@ -37,6 +37,7 @@ export class VerificationController {
 
   @Post("artworks/:id/verification/submit")
   submitArtwork(@CurrentUser() actor: User, @Param("id") id: string, @Body() _dto: SubmitArtworkVerificationDto) {
+    void _dto;
     return this.verificationService.submitArtwork(actor, id);
   }
 

@@ -6,6 +6,8 @@ import { Repository } from "typeorm";
 import { afroTraceArtworkAbi, createAfroTracePublicClient, createAfroTraceWalletClient, normalizeAddress } from "@afrotrace/blockchain-sdk";
 import { TransactionManagerService } from "../../../common/transactions/transaction-manager.service";
 import { Artwork } from "../../artworks/entities/artwork.entity";
+import { AuditAction } from "../../audit/enums/audit-action.enum";
+import { AuditLogService } from "../../audit/services/audit-log.service";
 import { ArtworkStatus } from "../../artworks/enums/artwork-status.enum";
 import { User } from "../../users/entities/user.entity";
 import { UserRole } from "../../users/enums/user-role.enum";
@@ -31,6 +33,7 @@ export class BlockchainService {
     private readonly transactionManager: TransactionManagerService,
     private readonly blockchainConfig: BlockchainConfigService,
     private readonly metadataAnchorService: MetadataAnchorService,
+    private readonly auditLogService: AuditLogService,
   ) {}
 
   async createMintIntent(actor: User, artworkId: string, input: { chainId?: number; royaltyBps?: number }) {
@@ -93,6 +96,13 @@ export class BlockchainService {
         expiresAt: new Date(Date.now() + 30 * 60 * 1000),
       }),
     );
+    await this.auditLogService.write({
+      actorId: actor.id,
+      action: AuditAction.BlockchainMintIntentCreated,
+      entityType: "artwork",
+      entityId: artwork.id,
+      metadata: { mintIntentId: mintIntent.id, chainId: mintIntent.chainId, contractAddress: mintIntent.contractAddress },
+    });
 
     return {
       id: mintIntent.id,
@@ -177,6 +187,16 @@ export class BlockchainService {
         },
         submittedAt: new Date(),
       });
+      await this.auditLogService.write(
+        {
+          actorId: actor.id,
+          action: AuditAction.BlockchainMintSubmitted,
+          entityType: "artwork",
+          entityId: mintIntent.artworkId,
+          metadata: { mintIntentId: mintIntent.id, chainId: mintIntent.chainId, txHash: normalizedTxHash },
+        },
+        manager,
+      );
     });
 
     await this.blockchainQueue.add("track-transaction", {

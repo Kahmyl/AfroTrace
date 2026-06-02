@@ -1,5 +1,7 @@
 import { Injectable, UnauthorizedException } from "@nestjs/common";
 import { AuthTokenService } from "../../auth/services/auth-token.service";
+import { AuditAction } from "../../audit/enums/audit-action.enum";
+import { AuditLogService } from "../../audit/services/audit-log.service";
 import { LoginUserDto } from "../dto/login-user.dto";
 import { UserStatus } from "../enums/user-status.enum";
 import { UserRepository } from "../repositories/user.repository";
@@ -21,6 +23,7 @@ export class LoginUserService {
     private readonly userRepository: UserRepository,
     private readonly passwordHasher: PasswordHasherService,
     private readonly authTokenService: AuthTokenService,
+    private readonly auditLogService: AuditLogService,
   ) {}
 
   async execute(dto: LoginUserDto): Promise<LoginUserResult> {
@@ -33,6 +36,13 @@ export class LoginUserService {
     if (user.status === UserStatus.Suspended || user.deletedAt) {
       throw new UnauthorizedException("User account is not allowed to sign in.");
     }
+
+    await this.auditLogService.write({
+      actorId: user.id,
+      action: AuditAction.UserLoggedIn,
+      entityType: "user",
+      entityId: user.id,
+    });
 
     return {
       accessToken: this.authTokenService.sign({ sub: user.id, role: user.role }),

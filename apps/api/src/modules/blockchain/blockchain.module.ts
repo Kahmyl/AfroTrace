@@ -2,6 +2,7 @@ import { BullModule } from "@nestjs/bullmq";
 import { Module } from "@nestjs/common";
 import { TypeOrmModule } from "@nestjs/typeorm";
 import { Artwork } from "../artworks/entities/artwork.entity";
+import { AuditModule } from "../audit/audit.module";
 import { User } from "../users/entities/user.entity";
 import { ArtworkNft } from "./entities/artwork-nft.entity";
 import { BlockchainEvent } from "./entities/blockchain-event.entity";
@@ -14,7 +15,7 @@ import { BlockchainService } from "./services/blockchain.service";
 import { MetadataAnchorService } from "./services/metadata-anchor.service";
 
 @Module({
-  imports: [TypeOrmModule.forFeature([Artwork, User, MintIntent, ArtworkNft, BlockchainTransaction, BlockchainEvent, IndexerCursor]), BullModule.registerQueue({ name: "blockchain" })],
+  imports: [TypeOrmModule.forFeature([Artwork, User, MintIntent, ArtworkNft, BlockchainTransaction, BlockchainEvent, IndexerCursor]), BullModule.registerQueue({ name: "blockchain" }), AuditModule],
   controllers: [BlockchainController],
   providers: [BlockchainService, BlockchainConfigService, MetadataAnchorService],
   exports: [BlockchainService, BlockchainConfigService, MetadataAnchorService, TypeOrmModule],
