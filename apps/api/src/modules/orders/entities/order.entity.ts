@@ -37,6 +37,12 @@ export class Order {
   @Column({ name: "payment_status", type: "enum", enum: PaymentStatus, enumName: "payment_status", default: PaymentStatus.Unpaid })
   paymentStatus!: PaymentStatus;
 
+  @Column({ name: "settlement_status", type: "text", default: "pending" })
+  settlementStatus!: string;
+
+  @Column({ name: "transfer_status", type: "text", default: "not_required" })
+  transferStatus!: string;
+
   @CreateDateColumn({ name: "created_at", type: "timestamptz" })
   createdAt!: Date;
 

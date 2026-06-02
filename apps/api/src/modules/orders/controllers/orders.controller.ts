@@ -1,5 +1,6 @@
 import { Body, Controller, ForbiddenException, Get, Param, Post, UseGuards } from "@nestjs/common";
 import { IdempotencyKey } from "../../../common/decorators/idempotency-key.decorator";
+import { requireIdempotencyKey } from "../../../common/idempotency/require-idempotency-key";
 import { CurrentUser } from "../../auth/decorators/current-user.decorator";
 import { AuthGuard } from "../../auth/guards/auth.guard";
 import { User } from "../../users/entities/user.entity";
@@ -40,17 +41,17 @@ export class OrdersController {
 
   @Post()
   create(@CurrentUser() actor: User, @Body() dto: CreateOrderDto, @IdempotencyKey() idempotencyKey?: string) {
-    return this.createOrderService.execute(actor, dto, idempotencyKey);
+    return this.createOrderService.execute(actor, dto, requireIdempotencyKey(idempotencyKey));
   }
 
   @Post(":id/confirm-payment")
   confirmPayment(@CurrentUser() actor: User, @Param("id") id: string, @IdempotencyKey() idempotencyKey?: string) {
-    return this.confirmOrderPaymentService.execute(actor, id, idempotencyKey);
+    return this.confirmOrderPaymentService.execute(actor, id, requireIdempotencyKey(idempotencyKey));
   }
 
   @Post(":id/complete")
   complete(@CurrentUser() actor: User, @Param("id") id: string, @IdempotencyKey() idempotencyKey?: string) {
-    return this.completeOrderService.execute(actor, id, idempotencyKey);
+    return this.completeOrderService.execute(actor, id, requireIdempotencyKey(idempotencyKey));
   }
 
   @Post(":id/cancel")

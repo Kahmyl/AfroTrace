@@ -4,6 +4,8 @@ import { TransactionManagerService } from "../../../common/transactions/transact
 import { AuditAction } from "../../audit/enums/audit-action.enum";
 import { AuditLogService } from "../../audit/services/audit-log.service";
 import { User } from "../../users/entities/user.entity";
+import { SaleListing } from "../../orders/entities/sale-listing.entity";
+import { SaleListingStatus, SaleListingType } from "../../orders/enums/sale-listing.enum";
 import { isAllowedArtworkStatusTransition } from "../constants/artwork-status-transitions.constant";
 import { Artwork } from "../entities/artwork.entity";
 import { ArtworkStatus } from "../enums/artwork-status.enum";
@@ -38,6 +40,22 @@ export class ListArtworkForSaleService {
       artwork.status = ArtworkStatus.Listed;
       artwork.visibility = ArtworkVisibility.Public;
       const savedArtwork = await this.artworkRepository.save(artwork, manager);
+      const saleListingRepository = manager.getRepository(SaleListing);
+      const existingListing = await saleListingRepository.findOne({ where: { artworkId: artwork.id, status: SaleListingStatus.Active } });
+      if (!existingListing) {
+        await saleListingRepository.save(
+          saleListingRepository.create({
+          artworkId: artwork.id,
+          sellerUserId: actor.id,
+          type: SaleListingType.Primary,
+          status: SaleListingStatus.Active,
+          priceAmount: artwork.priceAmount,
+          priceCurrency: artwork.priceCurrency,
+          sellerWalletAddress: actor.walletAddress?.toLowerCase() ?? null,
+          royaltyBps: 0,
+          }),
+        );
+      }
       await this.auditLogService.write({ actorId: actor.id, action: AuditAction.ArtworkListed, entityType: "artwork", entityId: artwork.id }, manager);
       await this.eventDispatcher.queue({ name: ArtworkEvents.Listed, actorId: actor.id, payload: { artworkId: artwork.id, artistId, listedAt: new Date() } }, manager);
 

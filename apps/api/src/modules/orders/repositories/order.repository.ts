@@ -12,11 +12,11 @@ export class OrderRepository {
   }
 
   findByBuyer(buyerId: string, manager?: EntityManager): Promise<Order[]> {
-    return this.getRepository(manager).find({ where: { buyerId }, relations: { items: { artwork: true } }, order: { createdAt: "DESC" } });
+    return this.getRepository(manager).find({ where: { buyerId }, relations: { items: { artwork: true, listing: true, seller: true } }, order: { createdAt: "DESC" } });
   }
 
   findAll(manager?: EntityManager): Promise<Order[]> {
-    return this.getRepository(manager).find({ relations: { buyer: true, items: { artwork: true } }, order: { createdAt: "DESC" }, take: 100 });
+    return this.getRepository(manager).find({ relations: { buyer: true, items: { artwork: true, listing: true, seller: true } }, order: { createdAt: "DESC" }, take: 100 });
   }
 
   findByIdWithItems(id: string, manager?: EntityManager): Promise<Order | null> {

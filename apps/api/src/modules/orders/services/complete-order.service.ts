@@ -12,9 +12,11 @@ import { isAllowedOrderStatusTransition } from "../constants/order-status-transi
 import { Order } from "../entities/order.entity";
 import { OrderStatus } from "../enums/order-status.enum";
 import { PaymentStatus } from "../enums/payment-status.enum";
+import { SaleListingStatus, SaleListingType } from "../enums/sale-listing.enum";
 import { OrderEvents } from "../events/order.events";
 import { OrderItemRepository } from "../repositories/order-item.repository";
 import { OrderRepository } from "../repositories/order.repository";
+import { SaleListing } from "../entities/sale-listing.entity";
 
 @Injectable()
 export class CompleteOrderService {
@@ -50,8 +52,14 @@ export class CompleteOrderService {
       }
       const items = await this.orderItemRepository.findByOrder(order.id, manager);
       for (const item of items) {
-        await this.markArtworkSoldService.execute(item.artworkId, order.id, order.buyerId, manager);
+        if (item.listingType === SaleListingType.Primary) {
+          await this.markArtworkSoldService.execute(item.artworkId, order.id, order.buyerId, manager);
+        }
+        if (item.listingId) {
+          await manager.getRepository(SaleListing).update(item.listingId, { status: SaleListingStatus.Sold });
+        }
       }
+      order.transferStatus = "completed";
       const savedOrder = await this.orderRepository.save(order, manager);
       await this.auditLogService.write({ actorId: actor.id, action: AuditAction.OrderCompleted, entityType: "order", entityId: order.id }, manager);
       await this.eventDispatcher.queue({ name: OrderEvents.Completed, actorId: actor.id, payload: { orderId: order.id, orderNumber: order.orderNumber, buyerId: order.buyerId, artworkIds: items.map((item) => item.artworkId), completedAt: new Date() } }, manager);

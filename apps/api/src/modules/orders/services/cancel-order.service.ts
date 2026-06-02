@@ -8,8 +8,11 @@ import { UserRole } from "../../users/enums/user-role.enum";
 import { UserStatus } from "../../users/enums/user-status.enum";
 import { isAllowedOrderStatusTransition } from "../constants/order-status-transitions.constant";
 import { Order } from "../entities/order.entity";
+import { OrderItem } from "../entities/order-item.entity";
+import { SaleListing } from "../entities/sale-listing.entity";
 import { OrderStatus } from "../enums/order-status.enum";
 import { PaymentStatus } from "../enums/payment-status.enum";
+import { SaleListingStatus } from "../enums/sale-listing.enum";
 import { OrderEvents } from "../events/order.events";
 import { OrderRepository } from "../repositories/order.repository";
 
@@ -37,6 +40,10 @@ export class CancelOrderService {
       order.status = OrderStatus.Cancelled;
       if (order.paymentStatus !== PaymentStatus.Paid) {
         order.paymentStatus = PaymentStatus.Failed;
+      }
+      const items = await manager.getRepository(OrderItem).find({ where: { orderId: order.id } });
+      for (const item of items) {
+        if (item.listingId) await manager.getRepository(SaleListing).update(item.listingId, { status: SaleListingStatus.Active });
       }
       const savedOrder = await this.orderRepository.save(order, manager);
       await this.auditLogService.write({ actorId: actor.id, action: AuditAction.OrderCancelled, entityType: "order", entityId: order.id }, manager);

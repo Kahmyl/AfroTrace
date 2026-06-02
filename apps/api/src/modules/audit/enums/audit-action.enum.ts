@@ -1,5 +1,6 @@
 export enum AuditAction {
   UserRegistered = "user.registered",
+  UserLoggedIn = "user.logged_in",
   ArtistProfileCreated = "artist.profile_created",
   ArtistProfileUpdated = "artist.profile_updated",
   ArtistVerified = "artist.verified",
@@ -21,4 +22,7 @@ export enum AuditAction {
   UserStatusUpdated = "user.status_updated",
   WalletLinked = "wallet.linked",
   WalletUnlinked = "wallet.unlinked",
+  BlockchainMintIntentCreated = "blockchain.mint_intent_created",
+  BlockchainMintSubmitted = "blockchain.mint_submitted",
+  BackupRestored = "backup.restored",
 }
