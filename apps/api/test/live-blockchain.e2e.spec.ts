@@ -23,6 +23,7 @@ import { User } from "../src/modules/users/entities/user.entity";
 import { UserRole } from "../src/modules/users/enums/user-role.enum";
 import { UserStatus } from "../src/modules/users/enums/user-status.enum";
 import { BlockchainWorkerService } from "../../worker/src/services/blockchain.service";
+import { PaymentProcessor } from "../../worker/src/processors/payment.processor";
 import { cleanupLiveE2eData } from "./live-e2e-cleanup";
 
 const describeLive = process.env.RUN_LIVE_E2E === "1" ? describe : describe.skip;
@@ -31,6 +32,7 @@ const rpcUrl = "http://127.0.0.1:8545";
 const deployer = privateKeyToAccount("0xac0974bec39a17e36ba4a6b4d238ff944bacb478cbed5efcae784d7bf4f2ff80");
 let artistWallet: PrivateKeyAccount;
 let buyerWallet: PrivateKeyAccount;
+let secondBuyerWallet: PrivateKeyAccount;
 
 type ApiBody<T> = {
   success: boolean;
@@ -130,6 +132,7 @@ async function mineBlock() {
 }
 
 async function deployArtworkContract(): Promise<Address> {
+  // eslint-disable-next-line @typescript-eslint/no-require-imports
   const artifact = require("../../../blockchain/artifacts/contracts/AfroTraceArtwork.sol/AfroTraceArtwork.json") as { bytecode: `0x${string}` };
   const publicClient = createPublicClient({ chain: hardhat, transport: http(rpcUrl) });
   const walletClient = createWalletClient({ account: deployer, chain: hardhat, transport: http(rpcUrl) });
@@ -166,6 +169,7 @@ describeLive("live blockchain E2E", () => {
   let dataSource: DataSource;
   let userRepository: Repository<User>;
   let blockchainWorker: BlockchainWorkerService;
+  let paymentProcessor: PaymentProcessor;
   let httpServer: Server;
   let hardhatProcess: ChildProcessWithoutNullStreams | null = null;
   let runId: string;
@@ -185,8 +189,10 @@ describeLive("live blockchain E2E", () => {
       process.env.CONTRACT_ADDRESS = await deployArtworkContract();
       artistWallet = privateKeyToAccount(generatePrivateKey());
       buyerWallet = privateKeyToAccount(generatePrivateKey());
+      secondBuyerWallet = privateKeyToAccount(generatePrivateKey());
       await fundWallet(artistWallet.address);
       await fundWallet(buyerWallet.address);
+      await fundWallet(secondBuyerWallet.address);
 
       const { createMigrationDataSource } = await import("../src/database/migration-data-source");
       const migrationDataSource = createMigrationDataSource();
@@ -209,6 +215,7 @@ describeLive("live blockchain E2E", () => {
       workerApp = await Test.createTestingModule({ imports: [WorkerModule] }).compile();
       await workerApp.init();
       blockchainWorker = workerApp.get(BlockchainWorkerService);
+      paymentProcessor = workerApp.get(PaymentProcessor);
 
       dataSource = app.get(DataSource);
       userRepository = dataSource.getRepository(User);
@@ -246,8 +253,11 @@ describeLive("live blockchain E2E", () => {
 
   it("mints, indexes provenance, verifies ownership, transfers ownership, and exposes royalties", async () => {
     const artistEmail = `chain-artist-${runId}@afrotrace.test`;
+    const buyerEmail = `chain-buyer-${runId}@afrotrace.test`;
+    const secondBuyerEmail = `chain-buyer-2-${runId}@afrotrace.test`;
     const adminEmail = `chain-admin-${runId}@afrotrace.test`;
     const artistPassword = "ArtistPass123!";
+    const buyerPassword = "BuyerPass123!";
     const adminPassword = "AdminPass123!";
     const artworkTitle = `Chain E2E Textile ${runId}`;
 
@@ -258,10 +268,28 @@ describeLive("live blockchain E2E", () => {
       password: artistPassword,
       role: UserRole.Artist,
     });
+    await register(httpServer, {
+      firstName: "Chain",
+      lastName: "Buyer",
+      email: buyerEmail,
+      password: buyerPassword,
+      role: UserRole.Buyer,
+    });
+    await register(httpServer, {
+      firstName: "Chain",
+      lastName: "Buyer Two",
+      email: secondBuyerEmail,
+      password: buyerPassword,
+      role: UserRole.Buyer,
+    });
 
     const artistLogin = await login(httpServer, artistEmail, artistPassword);
+    const buyerLogin = await login(httpServer, buyerEmail, buyerPassword);
+    const secondBuyerLogin = await login(httpServer, secondBuyerEmail, buyerPassword);
     const adminLogin = await login(httpServer, adminEmail, adminPassword);
     const artistToken = artistLogin.accessToken;
+    const buyerToken = buyerLogin.accessToken;
+    const secondBuyerToken = secondBuyerLogin.accessToken;
     const adminToken = adminLogin.accessToken;
 
     const nonceResponse = await request(httpServer).post(`${api}/wallets/nonce`).set(auth(artistToken)).send({ walletAddress: artistWallet.address }).expect(201);
@@ -271,6 +299,24 @@ describeLive("live blockchain E2E", () => {
       .post(`${api}/wallets/verify`)
       .set(auth(artistToken))
       .send({ walletAddress: artistWallet.address, nonce: nonce.nonce, message: nonce.message, signature })
+      .expect(201);
+
+    const buyerNonceResponse = await request(httpServer).post(`${api}/wallets/nonce`).set(auth(buyerToken)).send({ walletAddress: buyerWallet.address }).expect(201);
+    const buyerNonce = expectApiSuccess<{ walletAddress: string; nonce: string; message: string }>(buyerNonceResponse.body);
+    const buyerSignature = await buyerWallet.signMessage({ message: buyerNonce.message });
+    await request(httpServer)
+      .post(`${api}/wallets/verify`)
+      .set(auth(buyerToken))
+      .send({ walletAddress: buyerWallet.address, nonce: buyerNonce.nonce, message: buyerNonce.message, signature: buyerSignature })
+      .expect(201);
+
+    const secondBuyerNonceResponse = await request(httpServer).post(`${api}/wallets/nonce`).set(auth(secondBuyerToken)).send({ walletAddress: secondBuyerWallet.address }).expect(201);
+    const secondBuyerNonce = expectApiSuccess<{ walletAddress: string; nonce: string; message: string }>(secondBuyerNonceResponse.body);
+    const secondBuyerSignature = await secondBuyerWallet.signMessage({ message: secondBuyerNonce.message });
+    await request(httpServer)
+      .post(`${api}/wallets/verify`)
+      .set(auth(secondBuyerToken))
+      .send({ walletAddress: secondBuyerWallet.address, nonce: secondBuyerNonce.nonce, message: secondBuyerNonce.message, signature: secondBuyerSignature })
       .expect(201);
 
     const artistProfileResponse = await request(httpServer)
@@ -400,5 +446,72 @@ describeLive("live blockchain E2E", () => {
 
     const transferredOwnershipResponse = await request(httpServer).get(`${api}/blockchain/artworks/${artwork.id}/ownership`).expect(200);
     expect(expectApiSuccess<{ owner: string; chainOwner: string }>(transferredOwnershipResponse.body).chainOwner).toBe(buyerWallet.address.toLowerCase());
+
+    await request(httpServer).post(`${api}/artworks/${artwork.id}/list`).set(auth(artistToken)).expect(201);
+    const primaryOrderResponse = await request(httpServer)
+      .post(`${api}/orders`)
+      .set({ ...auth(buyerToken), "idempotency-key": `primary-order-${runId}` })
+      .send({ artworkIds: [artwork.id], currency: "USD" })
+      .expect(201);
+    const primaryOrder = expectApiSuccess<{ id: string; status: string; paymentStatus: string }>(primaryOrderResponse.body);
+    const primaryPaymentResponse = await request(httpServer)
+      .post(`${api}/payments/orders/${primaryOrder.id}/pay`)
+      .set({ ...auth(buyerToken), "idempotency-key": `primary-pay-${runId}` })
+      .expect(201);
+    const primaryPayment = expectApiSuccess<{ id: string; status: string }>(primaryPaymentResponse.body);
+    expect(primaryPayment.status).toBe("succeeded");
+    await paymentProcessor.process({ name: "settle-payouts", data: { paymentId: primaryPayment.id, orderId: primaryOrder.id } } as never);
+    await request(httpServer).post(`${api}/orders/${primaryOrder.id}/complete`).set({ ...auth(adminToken), "idempotency-key": `primary-complete-${runId}` }).expect(201);
+
+    const resaleListingResponse = await request(httpServer)
+      .post(`${api}/resales`)
+      .set(auth(buyerToken))
+      .send({ artworkId: artwork.id, priceAmount: 400000, priceCurrency: "USD" })
+      .expect(201);
+    const resaleListing = expectApiSuccess<{ id: string; type: string; royaltyBps: number }>(resaleListingResponse.body);
+    expect(resaleListing).toMatchObject({ type: "resale", royaltyBps: 500 });
+
+    const resaleOrderResponse = await request(httpServer)
+      .post(`${api}/orders`)
+      .set({ ...auth(secondBuyerToken), "idempotency-key": `resale-order-${runId}` })
+      .send({ listingIds: [resaleListing.id], currency: "USD" })
+      .expect(201);
+    const resaleOrder = expectApiSuccess<{ id: string; totalAmount: number; paymentStatus: string }>(resaleOrderResponse.body);
+    expect(resaleOrder.totalAmount).toBe(440000);
+
+    const resalePaymentResponse = await request(httpServer)
+      .post(`${api}/payments/orders/${resaleOrder.id}/pay`)
+      .set({ ...auth(secondBuyerToken), "idempotency-key": `resale-pay-${runId}` })
+      .expect(201);
+    const resalePayment = expectApiSuccess<{ id: string; status: string }>(resalePaymentResponse.body);
+    expect(resalePayment.status).toBe("succeeded");
+    await paymentProcessor.process({ name: "settle-payouts", data: { paymentId: resalePayment.id, orderId: resaleOrder.id } } as never);
+
+    const resaleLedgerRows = await dataSource.query(`SELECT COALESCE(SUM(amount), 0)::int AS total FROM ledger_entries WHERE order_id = $1`, [resaleOrder.id]);
+    expect(Number(resaleLedgerRows[0].total)).toBe(0);
+    const royaltyRows = await dataSource.query(`SELECT royalty_bps, royalty_amount, status FROM royalty_events WHERE order_id = $1`, [resaleOrder.id]);
+    expect(royaltyRows[0]).toMatchObject({ royalty_bps: 500, royalty_amount: 20000, status: "paid" });
+    const payoutRows = await dataSource.query(`SELECT type, amount, status FROM payouts WHERE order_id = $1 ORDER BY type`, [resaleOrder.id]);
+    expect(payoutRows).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({ type: "artist_royalty", amount: 20000, status: "paid" }),
+        expect.objectContaining({ type: "seller", amount: 380000, status: "paid" }),
+      ]),
+    );
+
+    const buyerClient = createWalletClient({ account: buyerWallet, chain: hardhat, transport: http(rpcUrl) });
+    const resaleTransferTxHash = await buyerClient.writeContract({
+      address: mintIntent.contractAddress,
+      abi: afroTraceArtworkAbi,
+      functionName: "transferFrom",
+      args: [buyerWallet.address, secondBuyerWallet.address, 0n],
+    });
+    const resaleTransferReceipt = await publicClient.waitForTransactionReceipt({ hash: resaleTransferTxHash });
+    await mineBlock();
+    await blockchainWorker.process({ name: "sync-transaction-events", data: { txHash: resaleTransferTxHash, chainId: afroTraceChains.localhost.chainId, blockNumber: Number(resaleTransferReceipt.blockNumber) } } as never);
+    await request(httpServer).post(`${api}/orders/${resaleOrder.id}/complete`).set({ ...auth(adminToken), "idempotency-key": `resale-complete-${runId}` }).expect(201);
+
+    const finalOwnershipResponse = await request(httpServer).get(`${api}/blockchain/artworks/${artwork.id}/ownership`).expect(200);
+    expect(expectApiSuccess<{ owner: string; chainOwner: string }>(finalOwnershipResponse.body).chainOwner).toBe(secondBuyerWallet.address.toLowerCase());
   }, 120_000);
 });

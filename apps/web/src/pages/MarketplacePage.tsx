@@ -61,6 +61,7 @@ export function MarketplacePage() {
     },
     retry: false,
   });
+  const trendingQuery = useQuery({ queryKey: ["marketplace", "trending"], queryFn: () => api.marketplaceTrending(), retry: false });
 
   const usingFallback = artworksQuery.isError;
   const usingApiSemanticSearch = Boolean(apiParams.q) && !submittedVisualImageUrl && !usingFallback;
@@ -254,6 +255,16 @@ export function MarketplacePage() {
             {submittedVisualImageUrl && !usingFallback ? <span>Sorted by visual similarity.</span> : null}
             {usingFallback ? <span>Showing local preview data until the API is available.</span> : null}
           </div>
+
+          {trendingQuery.data?.length ? (
+            <div className="mb-4 flex flex-wrap gap-2">
+              {trendingQuery.data.slice(0, 5).map((item) => (
+                <span key={item.id} className="rounded-full border border-emerald-200 bg-emerald-50 px-3 py-1 text-xs font-medium capitalize text-emerald-900">
+                  {item.categoryName ?? "Marketplace"} · {item.demandLevel} demand
+                </span>
+              ))}
+            </div>
+          ) : null}
 
           {artworksQuery.isLoading ? (
             <div className="grid gap-4 md:grid-cols-2 xl:grid-cols-3">

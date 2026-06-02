@@ -45,6 +45,7 @@ export function AdminDashboardPage() {
                 <Snapshot label="Suspended users" value={users.filter((user) => user.status === "suspended").length} />
               </div>
             </Panel>
+            <AdminIntelligencePanel actions={actions} />
           </>
         );
       }}
@@ -192,6 +193,8 @@ function AdminDataFrame({ title, eyebrow, children }: { title: string; eyebrow: 
   const artworks = useQuery({ queryKey: ["admin", "artworks", token], queryFn: () => api.adminArtworks(token!), enabled: canLoadAdmin, retry: false });
   const pendingVerifications = useQuery({ queryKey: ["admin", "artwork-verifications", token], queryFn: () => api.pendingArtworkVerifications(token!), enabled: canLoadAdmin, retry: false });
   const orders = useQuery({ queryKey: ["admin", "orders", token], queryFn: () => api.adminOrders(token!), enabled: canLoadAdmin, retry: false });
+  const intelligenceHealth = useQuery({ queryKey: ["admin", "intelligence", "health", token], queryFn: () => api.intelligenceHealth(token!), enabled: canLoadAdmin, retry: false });
+  const anomalies = useQuery({ queryKey: ["admin", "intelligence", "anomalies", token], queryFn: () => api.intelligenceAnomalies(token!), enabled: canLoadAdmin, retry: false });
   const mutate = useMutation({
     mutationFn: (input: { run: () => Promise<unknown>; success: string }) => input.run(),
     onSuccess: (_result, input) => {
@@ -225,7 +228,10 @@ function AdminDataFrame({ title, eyebrow, children }: { title: string; eyebrow: 
       confirmPayment: (id) => mutate.mutate({ run: () => api.confirmPayment(token ?? "", id), success: "Payment confirmed." }),
       completeOrder: (id) => mutate.mutate({ run: () => api.completeOrder(token ?? "", id), success: "Order completed." }),
       updateUserStatus: (id, status) => mutate.mutate({ run: () => api.updateUserStatus(token ?? "", id, status), success: "User status updated." }),
+      refreshIntelligence: () => mutate.mutate({ run: () => api.runIntelligenceRefresh(token ?? ""), success: "Intelligence refreshed." }),
     },
+    intelligenceHealth: intelligenceHealth.data ?? null,
+    anomalies: anomalies.data ?? [],
   };
 
   return (
@@ -255,7 +261,10 @@ type AdminContext = {
     confirmPayment: (id: string) => void;
     completeOrder: (id: string) => void;
     updateUserStatus: (id: string, status: "active" | "inactive" | "suspended") => void;
+    refreshIntelligence: () => void;
   };
+  intelligenceHealth: Awaited<ReturnType<typeof api.intelligenceHealth>> | null;
+  anomalies: Awaited<ReturnType<typeof api.intelligenceAnomalies>>;
 };
 
 export type ArtistReviewActionName = "approve" | "reject";
@@ -347,6 +356,35 @@ function ArtworkActionButtons({ artwork, verification, actions, emptyMessage }: 
 function UserStatusActionButtons({ user, actions }: { user: ApiUser; actions: AdminContext["actions"] }) {
   const actionNames = getUserStatusActionNames(user);
   return <ActionGroup>{actionNames.includes("activate") ? <SmallButton onClick={() => actions.updateUserStatus(user.id, "active")}>Activate</SmallButton> : null}{actionNames.includes("suspend") ? <SmallButton onClick={() => actions.updateUserStatus(user.id, "suspended")}>Suspend</SmallButton> : null}</ActionGroup>;
+}
+
+function AdminIntelligencePanel({ actions }: { actions: AdminContext["actions"] }) {
+  const token = useAuthStore((state) => state.token);
+  const health = useQuery({ queryKey: ["admin", "intelligence", "health", token], queryFn: () => api.intelligenceHealth(token ?? ""), enabled: Boolean(token) });
+  const anomalies = useQuery({ queryKey: ["admin", "intelligence", "anomalies", token], queryFn: () => api.intelligenceAnomalies(token ?? ""), enabled: Boolean(token) });
+
+  return (
+    <Panel icon={CheckCircle2} title="Marketplace intelligence" className="mt-6">
+      <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
+        <div className="grid gap-3 md:grid-cols-4">
+          <Snapshot label="Open anomalies" value={health.data?.openAnomalies ?? 0} />
+          <Snapshot label="High severity" value={health.data?.highSeverityAnomalies ?? 0} />
+          <Snapshot label="Demand signals" value={health.data?.demandSignals ?? 0} />
+          <Snapshot label="Price signals" value={health.data?.pricingSuggestions ?? 0} />
+        </div>
+        <button type="button" onClick={actions.refreshIntelligence} className="rounded-md bg-zinc-950 px-3 py-2 text-sm font-medium text-white">Refresh intelligence</button>
+      </div>
+      <div className="grid gap-2">
+        {(anomalies.data ?? []).slice(0, 4).map((signal) => (
+          <div key={signal.id} className="rounded-md border border-zinc-200 p-3 text-sm">
+            <p className="font-medium capitalize text-zinc-950">{signal.signalType.replaceAll("_", " ")} · {signal.severity}</p>
+            <p className="mt-1 text-zinc-600">{signal.reasonCodes.join(", ").replaceAll("_", " ")}</p>
+          </div>
+        ))}
+        {!anomalies.isLoading && !(anomalies.data ?? []).length ? <p className="text-sm text-zinc-600">No open anomaly signals.</p> : null}
+      </div>
+    </Panel>
+  );
 }
 
 export function getApprovalRequirementRows(verification: AdminArtworkVerificationSummary) {

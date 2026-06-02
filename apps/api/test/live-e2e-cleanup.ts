@@ -44,11 +44,18 @@ async function cleanupLiveE2eDataWithManager(manager: EntityManager): Promise<Cl
     [userIds, artworkIds],
   );
 
+  await deleteFrom(manager, "royalty_events", "order_id = ANY($1::uuid[]) OR artwork_id = ANY($2::uuid[])", [orderIds, artworkIds]);
+  await deleteFrom(manager, "payouts", "order_id = ANY($1::uuid[]) OR recipient_user_id = ANY($2::uuid[])", [orderIds, userIds]);
+  await deleteFrom(manager, "ledger_entries", "order_id = ANY($1::uuid[])", [orderIds]);
+  await deleteFrom(manager, "payments", "order_id = ANY($1::uuid[]) OR buyer_id = ANY($2::uuid[])", [orderIds, userIds]);
   await deleteFrom(manager, "blockchain_events", "tx_hash IN (SELECT tx_hash FROM blockchain_transactions WHERE artwork_id = ANY($1::uuid[]) OR user_id = ANY($2::uuid[]) OR order_id = ANY($3::uuid[]))", [artworkIds, userIds, orderIds]);
   await deleteFrom(manager, "blockchain_transactions", "artwork_id = ANY($1::uuid[]) OR user_id = ANY($2::uuid[]) OR order_id = ANY($3::uuid[])", [artworkIds, userIds, orderIds]);
   await deleteFrom(manager, "mint_intents", "artwork_id = ANY($1::uuid[]) OR requested_by_user_id = ANY($2::uuid[])", [artworkIds, userIds]);
   await deleteFrom(manager, "artwork_nfts", "artwork_id = ANY($1::uuid[])", [artworkIds]);
   await deleteFrom(manager, "artwork_recommendations", "source_artwork_id = ANY($1::uuid[]) OR recommended_artwork_id = ANY($1::uuid[])", [artworkIds]);
+  await deleteFrom(manager, "pricing_suggestions", "artwork_id = ANY($1::uuid[])", [artworkIds]);
+  await deleteFrom(manager, "artist_performance_snapshots", "artist_id = ANY($1::uuid[])", [artistProfileIds]);
+  await deleteFrom(manager, "marketplace_anomaly_signals", "subject_id = ANY($1::uuid[]) OR subject_id = ANY($2::uuid[])", [artworkIds, userIds]);
   await deleteFrom(manager, "artwork_text_embeddings", "artwork_id = ANY($1::uuid[])", [artworkIds]);
   await deleteFrom(manager, "artwork_image_embeddings", "artwork_id = ANY($1::uuid[])", [artworkIds]);
   await deleteFrom(manager, "artwork_ai_metadata", "artwork_id = ANY($1::uuid[])", [artworkIds]);
@@ -60,6 +67,7 @@ async function cleanupLiveE2eDataWithManager(manager: EntityManager): Promise<Cl
   await deleteFrom(manager, "provenance_records", "artwork_id = ANY($1::uuid[]) OR artist_profile_id = ANY($2::uuid[]) OR actor_user_id = ANY($3::uuid[])", [artworkIds, artistProfileIds, userIds]);
   await deleteFrom(manager, "order_items", "order_id = ANY($1::uuid[]) OR artwork_id = ANY($2::uuid[]) OR artist_id = ANY($3::uuid[])", [orderIds, artworkIds, artistProfileIds]);
   await deleteFrom(manager, "orders", "id = ANY($1::uuid[]) OR buyer_id = ANY($2::uuid[])", [orderIds, userIds]);
+  await deleteFrom(manager, "sale_listings", "artwork_id = ANY($1::uuid[]) OR seller_user_id = ANY($2::uuid[])", [artworkIds, userIds]);
   await deleteFrom(manager, "admin_reviews", "reviewable_id = ANY($1::uuid[]) OR reviewed_by = ANY($2::uuid[])", [[...artworkIds, ...artistProfileIds], userIds]);
   await deleteFrom(manager, "artwork_category_map", "artwork_id = ANY($1::uuid[])", [artworkIds]);
   await deleteFrom(manager, "artwork_media", "artwork_id = ANY($1::uuid[])", [artworkIds]);

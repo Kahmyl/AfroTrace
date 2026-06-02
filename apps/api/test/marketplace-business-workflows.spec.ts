@@ -1,10 +1,10 @@
 import { ConflictException, ForbiddenException } from "@nestjs/common";
 import { CreateArtistProfileService } from "../src/modules/artists/services/create-artist-profile.service";
+import { ArtworkStatus } from "../src/modules/artworks/enums/artwork-status.enum";
 import { CreateOrderService } from "../src/modules/orders/services/create-order.service";
 import { SubmitArtworkForReviewService } from "../src/modules/artworks/services/submit-artwork-for-review.service";
 import { UserRole } from "../src/modules/users/enums/user-role.enum";
 import { UserStatus } from "../src/modules/users/enums/user-status.enum";
-import { ArtworkStatus } from "../src/modules/artworks/enums/artwork-status.enum";
 
 const auditLogService = { write: jest.fn().mockResolvedValue(undefined) };
 const eventDispatcher = { queue: jest.fn().mockResolvedValue(undefined) };
@@ -72,13 +72,25 @@ describe("marketplace business workflows", () => {
   });
 
   it("blocks duplicate artwork purchase reservations", async () => {
+    const listingQueryBuilder = {
+      leftJoinAndSelect: jest.fn().mockReturnThis(),
+      innerJoinAndSelect: jest.fn().mockReturnThis(),
+      where: jest.fn().mockReturnThis(),
+      setLock: jest.fn().mockReturnThis(),
+      getOne: jest.fn().mockResolvedValue({ id: "listing_1", artworkId: "artwork_1", sellerUserId: "seller_1", status: "reserved", priceAmount: 1000, priceCurrency: "USD", artwork: { id: "artwork_1", artistId: "artist_1" } }),
+    };
     const transactionManager = {
-      runInTransaction: jest.fn((callback) => callback({})),
+      runInTransaction: jest.fn((callback) =>
+        callback({
+          getRepository: jest.fn(() => ({
+            createQueryBuilder: jest.fn(() => listingQueryBuilder),
+          })),
+        }),
+      ),
     };
     const service = new CreateOrderService(
       { create: jest.fn(), save: jest.fn() } as never,
-      { existsForArtwork: jest.fn().mockResolvedValue(true), save: jest.fn(), create: jest.fn() } as never,
-      { findForUpdate: jest.fn().mockResolvedValue({ id: "artwork_1", artistId: "artist_1", status: ArtworkStatus.Listed, priceAmount: 1000, priceCurrency: "USD" }) } as never,
+      { save: jest.fn(), create: jest.fn() } as never,
       transactionManager as never,
       { getCompleted: jest.fn().mockResolvedValue(null), begin: jest.fn(), complete: jest.fn() } as never,
       auditLogService as never,
@@ -88,7 +100,7 @@ describe("marketplace business workflows", () => {
     await expect(
       service.execute(
         { id: "buyer_1", role: UserRole.Buyer, status: UserStatus.Active } as never,
-        { artworkIds: ["artwork_1"], currency: "USD" },
+        { listingIds: ["listing_1"], currency: "USD" },
       ),
     ).rejects.toBeInstanceOf(ConflictException);
   });

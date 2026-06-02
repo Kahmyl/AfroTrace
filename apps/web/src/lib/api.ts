@@ -182,15 +182,206 @@ export type ApiOrder = {
   totalAmount: number;
   currency: string;
   paymentStatus: string;
+  settlementStatus?: string;
+  transferStatus?: string;
   createdAt?: string;
   buyer?: AuthUser;
   items?: Array<{
     id: string;
     artworkId: string;
+    listingId?: string | null;
+    sellerUserId?: string | null;
+    listingType?: string;
     unitPriceAmount: number;
+    platformFeeAmount?: number;
+    royaltyBps?: number;
+    royaltyAmount?: number;
+    sellerPayoutAmount?: number;
     currency: string;
     artwork?: ApiArtwork;
+    listing?: ApiSaleListing | null;
+    seller?: AuthUser | null;
   }>;
+};
+
+export type ApiSaleListing = {
+  id: string;
+  artworkId: string;
+  sellerUserId: string;
+  type: "primary" | "resale";
+  status: "active" | "reserved" | "sold" | "cancelled";
+  priceAmount: number;
+  priceCurrency: string;
+  sellerWalletAddress?: string | null;
+  royaltyBps: number;
+  createdAt?: string;
+  artwork?: ApiArtwork;
+  seller?: AuthUser;
+};
+
+export type ApiPayment = {
+  id: string;
+  orderId: string;
+  buyerId: string;
+  provider: string;
+  status: string;
+  amount: number;
+  currency: string;
+  providerPaymentIntentId?: string | null;
+  providerStatus?: string | null;
+  paidAt?: string | null;
+};
+
+export type ApiPaymentIntent = {
+  clientSecret: string | null;
+  publishableKey?: string;
+  paymentId: string;
+  provider: string;
+  providerPaymentIntentId?: string | null;
+  providerStatus?: string | null;
+};
+
+export type ApiLedgerEntry = {
+  id: string;
+  groupId: string;
+  orderId: string;
+  paymentId?: string | null;
+  type: string;
+  accountKey: string;
+  amount: number;
+  currency: string;
+};
+
+export type ApiPayout = {
+  id: string;
+  orderId: string;
+  paymentId?: string | null;
+  recipientUserId: string;
+  type: string;
+  status: string;
+  amount: number;
+  currency: string;
+};
+
+export type ApiPayoutAccount = {
+  id: string;
+  userId: string;
+  provider: string;
+  providerAccountId: string;
+  status: string;
+  chargesEnabled: boolean;
+  payoutsEnabled: boolean;
+  detailsSubmitted: boolean;
+  requirementsDue?: string[];
+};
+
+export type ApiConnectOnboardingLink = {
+  url: string;
+  expiresAt: number;
+};
+
+export type ApiRoyaltyEvent = {
+  id: string;
+  orderId: string;
+  artworkId: string;
+  artistId: string;
+  royaltyBps: number;
+  saleAmount: number;
+  royaltyAmount: number;
+  currency: string;
+  status: string;
+};
+
+export type ApiPricingSuggestion = {
+  id: string;
+  artworkId: string;
+  suggestedMinAmount: number;
+  suggestedMaxAmount: number;
+  currency: string;
+  confidence: "low" | "medium" | "high";
+  reasonCodes: string[];
+  comparableListings: Array<{ artworkId: string; title: string; priceAmount: number; currency: string; soldAt?: string | null }>;
+  comparableSales: Array<{ artworkId: string; title: string; priceAmount: number; currency: string; soldAt?: string | null }>;
+  algorithm: string;
+  sourceWindowStart: string;
+  sourceWindowEnd: string;
+  generatedAt: string;
+};
+
+export type ApiDemandForecast = {
+  id: string;
+  categoryId?: string | null;
+  categoryName?: string | null;
+  demandLevel: "low" | "medium" | "high";
+  trendDirection: "down" | "flat" | "up";
+  searchCount: number;
+  listingCount: number;
+  soldCount: number;
+  score: number;
+  generatedAt: string;
+};
+
+export type ApiTrendingCategory = ApiDemandForecast & { rank: number };
+
+export type ApiArtistPerformanceInsight = {
+  id: string;
+  artistId: string;
+  listedCount: number;
+  soldCount: number;
+  sellThroughRate: number;
+  averageSaleAmount: number;
+  resaleCount: number;
+  royaltyAmount: number;
+  currency: string;
+  demandLevel: "low" | "medium" | "high";
+  topCategories: string[];
+  generatedAt: string;
+};
+
+export type ApiBuyerBehaviorSignal = {
+  id: string;
+  segmentKey: string;
+  searchCount: number;
+  orderCount: number;
+  conversionRate: number;
+  demandLevel: "low" | "medium" | "high";
+  generatedAt: string;
+};
+
+export type ApiMarketplaceAnomalySignal = {
+  id: string;
+  signalType: string;
+  subjectType: string;
+  subjectId?: string | null;
+  severity: "low" | "medium" | "high";
+  status: "open" | "reviewing" | "dismissed" | "resolved";
+  score: number;
+  reasonCodes: string[];
+  evidence: Record<string, unknown>;
+  detectedAt: string;
+};
+
+export type ApiIntelligenceRun = {
+  id: string;
+  runType: string;
+  status: "queued" | "processing" | "completed" | "failed";
+  metadata: Record<string, unknown>;
+  lastError?: string | null;
+  createdAt: string;
+};
+
+export type ApiArtistIntelligenceOverview = {
+  performance: ApiArtistPerformanceInsight | null;
+  pricingSuggestions: ApiPricingSuggestion[];
+  buyerSignals: ApiBuyerBehaviorSignal[];
+};
+
+export type ApiIntelligenceHealth = {
+  latestRun: ApiIntelligenceRun | null;
+  openAnomalies: number;
+  highSeverityAnomalies: number;
+  demandSignals: number;
+  pricingSuggestions: number;
 };
 
 export type Paginated<T> = {
@@ -340,6 +531,10 @@ export const api = {
     return request<ApiArtwork[]>(`/artworks/${id}/similar`);
   },
 
+  listListings() {
+    return request<ApiSaleListing[]>("/listings");
+  },
+
   getProvenance(id: string) {
     return request<ApiProvenanceRecord[]>(`/artworks/${id}/provenance`);
   },
@@ -350,6 +545,34 @@ export const api = {
 
   getArtworkAiMetadata(token: string, id: string) {
     return request<ApiArtworkAiMetadata | null>(`/artworks/${id}/ai-metadata`, { token });
+  },
+
+  artistIntelligenceOverview(token: string) {
+    return request<ApiArtistIntelligenceOverview>("/intelligence/artists/me/overview", { token });
+  },
+
+  artworkPricingSuggestion(token: string, artworkId: string) {
+    return request<ApiPricingSuggestion>(`/intelligence/artworks/${artworkId}/pricing-suggestion`, { token });
+  },
+
+  marketplaceTrending() {
+    return request<ApiTrendingCategory[]>("/intelligence/marketplace/trending");
+  },
+
+  marketplaceDemand() {
+    return request<ApiDemandForecast[]>("/intelligence/marketplace/demand");
+  },
+
+  intelligenceHealth(token: string) {
+    return request<ApiIntelligenceHealth>("/intelligence/admin/health", { token });
+  },
+
+  intelligenceAnomalies(token: string) {
+    return request<ApiMarketplaceAnomalySignal[]>("/intelligence/admin/anomalies", { token });
+  },
+
+  runIntelligenceRefresh(token: string) {
+    return request<ApiIntelligenceRun>("/intelligence/admin/runs", { method: "POST", token });
   },
 
   login(email: string, password: string) {
@@ -542,13 +765,74 @@ export const api = {
     return request<{ unlinked: true; walletAddress: string }>("/wallets/unlink", { method: "DELETE", token });
   },
 
-  createOrder(token: string, artworkIds: string[]) {
+  createOrder(token: string, artworkIds: string[], listingIds?: string[]) {
     return request<ApiOrder>("/orders", {
       method: "POST",
       token,
       headers: { "idempotency-key": `web-order-${Date.now()}` },
-      body: JSON.stringify({ artworkIds, currency: "USD" }),
+      body: JSON.stringify({ artworkIds, listingIds, currency: "USD" }),
     });
+  },
+
+  createOrderFromListings(token: string, listingIds: string[]) {
+    return request<ApiOrder>("/orders", {
+      method: "POST",
+      token,
+      headers: { "idempotency-key": `web-order-${Date.now()}` },
+      body: JSON.stringify({ listingIds, currency: "USD" }),
+    });
+  },
+
+  payOrder(token: string, orderId: string) {
+    return request<ApiPayment>(`/payments/orders/${orderId}/pay`, {
+      method: "POST",
+      token,
+      headers: { "idempotency-key": `web-pay-${orderId}-${Date.now()}` },
+    });
+  },
+
+  createPaymentIntent(token: string, orderId: string) {
+    return request<ApiPaymentIntent>(`/payments/orders/${orderId}/intent`, {
+      method: "POST",
+      token,
+      headers: { "idempotency-key": `web-stripe-intent-${orderId}-${Date.now()}` },
+    });
+  },
+
+  createResaleListing(token: string, input: { artworkId: string; priceAmount: number; priceCurrency: string }) {
+    return request<ApiSaleListing>("/resales", {
+      method: "POST",
+      token,
+      body: JSON.stringify(input),
+    });
+  },
+
+  myResaleListings(token: string) {
+    return request<ApiSaleListing[]>("/resales/me", { token });
+  },
+
+  orderLedger(token: string, orderId: string) {
+    return request<ApiLedgerEntry[]>(`/payments/ledger/orders/${orderId}`, { token });
+  },
+
+  orderPayouts(token: string, orderId: string) {
+    return request<ApiPayout[]>(`/payments/payouts/orders/${orderId}`, { token });
+  },
+
+  myPayoutAccount(token: string) {
+    return request<ApiPayoutAccount | null>("/payments/connect/accounts/me", { token });
+  },
+
+  createPayoutAccount(token: string) {
+    return request<ApiPayoutAccount>("/payments/connect/accounts", { method: "POST", token });
+  },
+
+  createPayoutOnboardingLink(token: string, payoutAccountId: string) {
+    return request<ApiConnectOnboardingLink>(`/payments/connect/accounts/${payoutAccountId}/onboarding-link`, { method: "POST", token });
+  },
+
+  orderRoyalties(token: string, orderId: string) {
+    return request<ApiRoyaltyEvent[]>(`/royalties/orders/${orderId}`, { token });
   },
 
   myOrders(token: string) {

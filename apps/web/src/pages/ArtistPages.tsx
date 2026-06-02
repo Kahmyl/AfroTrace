@@ -1,7 +1,7 @@
 import { useEffect, useState, type ReactNode } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link } from "react-router";
-import { CheckCircle2, FileImage, Plus, UserCheck, Wallet } from "lucide-react";
+import { CheckCircle2, FileImage, Plus, TrendingUp, UserCheck, Wallet } from "lucide-react";
 import { MintIntentPanel } from "../components/MintIntentPanel";
 import { api, type ApiArtistProfile, type ApiArtwork } from "../lib/api";
 import { useAuthStore } from "../lib/auth-store";
@@ -82,6 +82,12 @@ export function ArtistDashboardPage() {
                 <LinkButton to="/artist/artworks">Go to artworks</LinkButton>
               </Panel>
             </div>
+
+            <div className="mt-4">
+              <PayoutConnectPanel />
+            </div>
+
+            <ArtistIntelligencePanels />
           </>
         );
       }}
@@ -177,6 +183,42 @@ function useArtistProfile() {
 function useArtistArtworks(enabled: boolean) {
   const token = useAuthStore((state) => state.token);
   return useQuery({ queryKey: ["artworks", "me"], queryFn: () => api.myArtworks(token ?? ""), enabled: Boolean(token && enabled) });
+}
+
+function PayoutConnectPanel() {
+  const token = useAuthStore((state) => state.token);
+  const payoutAccount = useQuery({ queryKey: ["payments", "connect", "me"], queryFn: () => api.myPayoutAccount(token ?? ""), enabled: Boolean(token), retry: false });
+  const createAccount = useMutation({
+    mutationFn: () => api.createPayoutAccount(token ?? ""),
+    onSuccess: async (account) => {
+      payoutAccount.refetch();
+      const link = await api.createPayoutOnboardingLink(token ?? "", account.id);
+      window.location.assign(link.url);
+    },
+    onError: (error) => toastError(error, "Payout setup could not be started."),
+  });
+  const continueOnboarding = useMutation({
+    mutationFn: async () => {
+      const account = payoutAccount.data ?? (await api.createPayoutAccount(token ?? ""));
+      return api.createPayoutOnboardingLink(token ?? "", account.id);
+    },
+    onSuccess: (link) => window.location.assign(link.url),
+    onError: (error) => toastError(error, "Payout onboarding could not be opened."),
+  });
+  const account = payoutAccount.data;
+
+  return (
+    <Panel icon={Wallet} title="Payout account">
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <p className="text-sm leading-6 text-zinc-600">
+          {account ? `Stripe Connect is ${account.status}. Payouts ${account.payoutsEnabled ? "enabled" : "not enabled yet"}.` : "Set up Stripe Connect before marketplace payouts can be released."}
+        </p>
+        <button type="button" disabled={createAccount.isPending || continueOnboarding.isPending} onClick={() => (account ? continueOnboarding.mutate() : createAccount.mutate())} className="rounded-md bg-zinc-950 px-3 py-2 text-sm font-medium text-white disabled:opacity-60">
+          {account ? "Continue onboarding" : "Set up payouts"}
+        </button>
+      </div>
+    </Panel>
+  );
 }
 
 function ArtistProfileForm({ profile }: { profile?: ApiArtistProfile }) {
@@ -475,6 +517,42 @@ function ArtistFrame({ title, eyebrow, children }: { title: string; eyebrow: str
 
 function MetricRow({ items }: { items: Array<[string, number]> }) {
   return <div className="grid gap-4 md:grid-cols-4">{items.map(([label, value]) => <section key={label} className="rounded-lg border border-zinc-200 bg-white p-4 shadow-sm"><p className="text-sm text-zinc-600">{label}</p><p className="mt-2 text-3xl font-semibold tracking-tight">{value}</p></section>)}</div>;
+}
+
+function Insight({ label, value }: { label: string; value: string }) {
+  return <div className="rounded-md border border-zinc-200 bg-white p-3"><p className="text-xs uppercase tracking-[0.14em] text-zinc-500">{label}</p><p className="mt-2 font-medium text-zinc-950">{value}</p></div>;
+}
+
+function ArtistIntelligencePanels() {
+  const token = useAuthStore((state) => state.token);
+  const intelligence = useQuery({ queryKey: ["artist", "intelligence"], queryFn: () => api.artistIntelligenceOverview(token ?? ""), enabled: Boolean(token) });
+  const performance = intelligence.data?.performance;
+  const topSuggestion = intelligence.data?.pricingSuggestions[0];
+
+  return (
+    <div className="mt-6 grid gap-4 lg:grid-cols-2">
+      <Panel icon={TrendingUp} title="Performance intelligence">
+        <div className="grid gap-3 text-sm text-zinc-600 sm:grid-cols-2">
+          <Insight label="Sell-through" value={performance ? `${Math.round(performance.sellThroughRate * 100)}%` : "No signal"} />
+          <Insight label="Demand" value={performance?.demandLevel ?? "No signal"} />
+          <Insight label="Avg sale" value={performance ? formatMoney(performance.averageSaleAmount, performance.currency) : "No sales"} />
+          <Insight label="Royalties" value={performance ? formatMoney(performance.royaltyAmount, performance.currency) : "No royalties"} />
+        </div>
+      </Panel>
+      <Panel icon={TrendingUp} title="Pricing suggestion">
+        {topSuggestion ? (
+          <div className="text-sm text-zinc-600">
+            <p className="font-medium text-zinc-950">
+              {formatMoney(topSuggestion.suggestedMinAmount, topSuggestion.currency)} - {formatMoney(topSuggestion.suggestedMaxAmount, topSuggestion.currency)}
+            </p>
+            <p className="mt-2 capitalize">{topSuggestion.confidence} confidence · {topSuggestion.reasonCodes.join(", ").replaceAll("_", " ")}</p>
+          </div>
+        ) : (
+          <p className="text-sm leading-6 text-zinc-600">{intelligence.isLoading ? "Loading intelligence." : "Pricing suggestions appear after listings or sales create enough market signal."}</p>
+        )}
+      </Panel>
+    </div>
+  );
 }
 
 function Panel({ icon: Icon, title, children, className = "" }: { icon: typeof CheckCircle2; title: string; children: ReactNode; className?: string }) {

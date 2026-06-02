@@ -3,6 +3,7 @@ import { TypeOrmModule } from "@nestjs/typeorm";
 import { AdminModule } from "../admin/admin.module";
 import { ArtistsModule } from "../artists/artists.module";
 import { AuditModule } from "../audit/audit.module";
+import { SaleListing } from "../orders/entities/sale-listing.entity";
 import { ArtworkCategoryMap } from "./entities/artwork-category-map.entity";
 import { ArtworkCategory } from "./entities/artwork-category.entity";
 import { ArtworkMedia } from "./entities/artwork-media.entity";
@@ -27,7 +28,7 @@ import { UpdateArtworkService } from "./services/update-artwork.service";
 import { ArtworksController } from "./controllers/artworks.controller";
 
 @Module({
-  imports: [TypeOrmModule.forFeature([Artwork, ArtworkMedia, ArtworkCategory, ArtworkCategoryMap]), ArtistsModule, AuditModule, AdminModule],
+  imports: [TypeOrmModule.forFeature([Artwork, ArtworkMedia, ArtworkCategory, ArtworkCategoryMap, SaleListing]), ArtistsModule, AuditModule, AdminModule],
   controllers: [ArtworksController],
   providers: [
     ArtworkRepository,

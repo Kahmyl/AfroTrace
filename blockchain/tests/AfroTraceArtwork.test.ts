@@ -37,6 +37,19 @@ describe("AfroTraceArtwork", () => {
     expect(receipt.logs.length).to.be.greaterThan(0);
   });
 
+  it("emits creator registration, mint, and metadata anchor logs", async () => {
+    const [admin, artist, buyer] = await hre.viem.getWalletClients();
+    const publicClient = await hre.viem.getPublicClient();
+    const contract = await hre.viem.deployContract("AfroTraceArtwork", [admin.account.address]);
+
+    const hash = await contract.write.mintArtwork([buyer.account.address, artist.account.address, "ipfs://metadata", metadataHash, 500], {
+      account: admin.account,
+    });
+    const receipt = await publicClient.waitForTransactionReceipt({ hash });
+
+    expect(receipt.logs.length).to.equal(5);
+  });
+
   it("rejects non-minter minting", async () => {
     const [admin, artist, buyer] = await hre.viem.getWalletClients();
     const contract = await hre.viem.deployContract("AfroTraceArtwork", [admin.account.address]);
@@ -47,6 +60,13 @@ describe("AfroTraceArtwork", () => {
       }),
       "AccessControl",
     );
+  });
+
+  it("rejects non-minter creator registration", async () => {
+    const [admin, artist, buyer] = await hre.viem.getWalletClients();
+    const contract = await hre.viem.deployContract("AfroTraceArtwork", [admin.account.address]);
+
+    await expectRejected(contract.write.registerCreator([artist.account.address], { account: buyer.account }), "AccessControl");
   });
 
   it("validates required mint inputs", async () => {
@@ -60,6 +80,19 @@ describe("AfroTraceArtwork", () => {
     await expectRejected(contract.write.mintArtwork([buyer.account.address, artist.account.address, "ipfs://metadata", metadataHash, 1_001], { account: admin.account }), "royalty too high");
   });
 
+  it("allows zero and maximum supported royalty bps", async () => {
+    const [admin, artist, buyer] = await hre.viem.getWalletClients();
+    const contract = await hre.viem.deployContract("AfroTraceArtwork", [admin.account.address]);
+
+    await contract.write.mintArtwork([buyer.account.address, artist.account.address, "ipfs://metadata-zero", metadataHash, 0], { account: admin.account });
+    await contract.write.mintArtwork([buyer.account.address, artist.account.address, "ipfs://metadata-max", "0x2222222222222222222222222222222222222222222222222222222222222222", 1_000], { account: admin.account });
+
+    const zeroRoyalty = (await contract.read.royaltyInfo([0n, 10_000n])) as readonly [string, bigint];
+    const maxRoyalty = (await contract.read.royaltyInfo([1n, 10_000n])) as readonly [string, bigint];
+    expect(zeroRoyalty[1]).to.equal(0n);
+    expect(maxRoyalty[1]).to.equal(1_000n);
+  });
+
   it("allows minters to register creators before minting", async () => {
     const [admin, artist] = await hre.viem.getWalletClients();
     const contract = await hre.viem.deployContract("AfroTraceArtwork", [admin.account.address]);
@@ -67,5 +100,32 @@ describe("AfroTraceArtwork", () => {
     await contract.write.registerCreator([artist.account.address], { account: admin.account });
 
     expect(await contract.read.registeredCreators([artist.account.address])).to.equal(true);
+  });
+
+  it("rejects invalid admin and creator registration inputs", async () => {
+    const [admin] = await hre.viem.getWalletClients();
+
+    await expectRejected(hre.viem.deployContract("AfroTraceArtwork", ["0x0000000000000000000000000000000000000000"]), "invalid admin");
+    const contract = await hre.viem.deployContract("AfroTraceArtwork", [admin.account.address]);
+    await expectRejected(contract.write.registerCreator(["0x0000000000000000000000000000000000000000"], { account: admin.account }), "invalid creator");
+  });
+
+  it("supports ERC165, ERC721, ERC2981, and AccessControl interfaces", async () => {
+    const [admin] = await hre.viem.getWalletClients();
+    const contract = await hre.viem.deployContract("AfroTraceArtwork", [admin.account.address]);
+
+    expect(await contract.read.supportsInterface(["0x01ffc9a7"])).to.equal(true);
+    expect(await contract.read.supportsInterface(["0x80ac58cd"])).to.equal(true);
+    expect(await contract.read.supportsInterface(["0x2a55205a"])).to.equal(true);
+    expect(await contract.read.supportsInterface(["0x7965db0b"])).to.equal(true);
+    expect(await contract.read.supportsInterface(["0xffffffff"])).to.equal(false);
+  });
+
+  it("rejects provenance and token URI reads for missing tokens", async () => {
+    const [admin] = await hre.viem.getWalletClients();
+    const contract = await hre.viem.deployContract("AfroTraceArtwork", [admin.account.address]);
+
+    await expectRejected(contract.read.getProvenance([99n]), "ERC721NonexistentToken");
+    await expectRejected(contract.read.tokenURI([99n]), "ERC721NonexistentToken");
   });
 });

@@ -63,6 +63,31 @@ type PaginatedResponse<T> = {
   };
 };
 
+type IntelligenceRunResponse = {
+  id: string;
+  status: string;
+  metadata: Record<string, unknown>;
+};
+
+type PricingSuggestionResponse = {
+  artworkId: string;
+  suggestedMinAmount: number;
+  suggestedMaxAmount: number;
+  confidence: string;
+  reasonCodes: string[];
+};
+
+type ArtistIntelligenceResponse = {
+  performance: { artistId: string; listedCount: number; soldCount: number; demandLevel: string } | null;
+  pricingSuggestions: PricingSuggestionResponse[];
+};
+
+type IntelligenceHealthResponse = {
+  latestRun: IntelligenceRunResponse | null;
+  demandSignals: number;
+  pricingSuggestions: number;
+};
+
 @Catch()
 class DebugHttpExceptionFilter extends HttpExceptionFilter {
   catch(exception: unknown, host: ArgumentsHost): void {
@@ -335,6 +360,29 @@ describeLive("live marketplace E2E", () => {
       .set({ ...auth(adminToken), "idempotency-key": `complete-${runId}` })
       .expect(201);
     expect(expectApiSuccess<EntityResponse>(completeOrderResponse.body)).toMatchObject({ status: "completed", paymentStatus: "paid" });
+
+    const intelligenceRunResponse = await request(httpServer).post(`${api}/intelligence/admin/runs`).set(auth(adminToken)).expect(201);
+    expect(expectApiSuccess<IntelligenceRunResponse>(intelligenceRunResponse.body).status).toBe("completed");
+
+    const pricingSuggestionResponse = await request(httpServer).get(`${api}/intelligence/artworks/${artwork.id}/pricing-suggestion`).set(auth(artistToken)).expect(200);
+    const pricingSuggestion = expectApiSuccess<PricingSuggestionResponse>(pricingSuggestionResponse.body);
+    expect(pricingSuggestion.artworkId).toBe(artwork.id);
+    expect(pricingSuggestion.suggestedMinAmount).toBeGreaterThan(0);
+    expect(pricingSuggestion.suggestedMaxAmount).toBeGreaterThanOrEqual(pricingSuggestion.suggestedMinAmount);
+
+    const artistIntelligenceResponse = await request(httpServer).get(`${api}/intelligence/artists/me/overview`).set(auth(artistToken)).expect(200);
+    const artistIntelligence = expectApiSuccess<ArtistIntelligenceResponse>(artistIntelligenceResponse.body);
+    expect(artistIntelligence.performance).toBeTruthy();
+    expect(artistIntelligence.pricingSuggestions.some((suggestion) => suggestion.artworkId === artwork.id)).toBe(true);
+
+    const trendingResponse = await request(httpServer).get(`${api}/intelligence/marketplace/trending`).expect(200);
+    expect(expectApiSuccess<Array<{ categoryName?: string; demandLevel: string }>>(trendingResponse.body).length).toBeGreaterThan(0);
+
+    const intelligenceHealthResponse = await request(httpServer).get(`${api}/intelligence/admin/health`).set(auth(adminToken)).expect(200);
+    const intelligenceHealth = expectApiSuccess<IntelligenceHealthResponse>(intelligenceHealthResponse.body);
+    expect(intelligenceHealth.latestRun?.status).toBe("completed");
+    expect(intelligenceHealth.demandSignals).toBeGreaterThan(0);
+    expect(intelligenceHealth.pricingSuggestions).toBeGreaterThan(0);
 
     const suspendBuyerResponse = await request(httpServer).patch(`${api}/users/${buyer.id}/status`).set(auth(adminToken)).send({ status: "suspended" }).expect(200);
     expect(expectApiSuccess<EntityResponse>(suspendBuyerResponse.body).status).toBe("suspended");
