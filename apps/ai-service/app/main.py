@@ -4,7 +4,9 @@ from pydantic import BaseModel
 from app.settings import settings
 from app.schemas.embeddings import EmbeddingResponse, ImageEmbeddingRequest, TextEmbeddingRequest
 from app.schemas.images import ImageHashRequest, ImageHashResponse
+from app.schemas.intelligence import PricingConfidenceRequest, PricingConfidenceResponse
 from app.schemas.metadata import MetadataSuggestionRequest, MetadataSuggestionResponse
+from app.schemas.rerank import RerankRequest, RerankResponse
 from app.services.embedding_provider import (
     IMAGE_EMBEDDING_MODEL,
     TEXT_EMBEDDING_MODEL,
@@ -13,6 +15,8 @@ from app.services.embedding_provider import (
 )
 from app.services.tagging_service import TaggingService
 from app.services.image_hash_service import ImageHashService
+from app.services.intelligence_service import IntelligenceService
+from app.services.rerank_service import RerankService
 
 app = FastAPI(title="AfroTrace AI Service")
 embedding_provider: EmbeddingProvider = ModelEmbeddingProvider(
@@ -22,6 +26,8 @@ embedding_provider: EmbeddingProvider = ModelEmbeddingProvider(
 )
 tagging_service = TaggingService()
 image_hash_service = ImageHashService()
+intelligence_service = IntelligenceService()
+rerank_service = RerankService()
 
 
 class HealthResponse(BaseModel):
@@ -62,3 +68,13 @@ def suggest_metadata(request: MetadataSuggestionRequest) -> MetadataSuggestionRe
 @app.post("/images/hashes", response_model=ImageHashResponse)
 async def image_hashes(request: ImageHashRequest) -> ImageHashResponse:
     return await image_hash_service.generate(str(request.image_url))
+
+
+@app.post("/intelligence/pricing-confidence", response_model=PricingConfidenceResponse)
+def pricing_confidence(request: PricingConfidenceRequest) -> PricingConfidenceResponse:
+    return intelligence_service.pricing_confidence(request)
+
+
+@app.post("/rerank/artworks", response_model=RerankResponse)
+def rerank_artworks(request: RerankRequest) -> RerankResponse:
+    return rerank_service.rerank(request)
