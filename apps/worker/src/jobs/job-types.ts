@@ -5,4 +5,5 @@ export type WorkerJobName =
   | "blockchain-transaction-monitoring"
   | "payment-webhook-follow-up"
   | "notification"
-  | "forecasting";
+  | "forecasting"
+  | "intelligence-refresh";

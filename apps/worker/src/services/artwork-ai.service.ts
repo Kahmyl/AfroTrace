@@ -1,13 +1,23 @@
 import { Injectable, Logger, OnModuleDestroy } from "@nestjs/common";
 import { ConfigService } from "@nestjs/config";
+import {
+  blendModelBusinessRerank,
+  rankingAlgorithms,
+  scoreArtistVerification,
+  scoreArtworkVerification,
+  scoreAvailability,
+  scoreFreshness,
+  scoreTextImageBusinessRerankV1,
+} from "@afrotrace/shared-utils";
 import { createHash } from "crypto";
 import { Pool } from "pg";
 import type { Job } from "bullmq";
-import { AiServiceClient } from "../clients/ai-service.client";
+import { AiServiceClient, RerankArtworkCandidate, RerankArtworksResponse } from "../clients/ai-service.client";
 
 const textModel = "sentence-transformers/all-MiniLM-L6-v2";
 const imageModel = "openai/clip-vit-base-patch32";
-const recommendationAlgorithm = "text_image_similarity_v1";
+const deterministicRecommendationAlgorithm = rankingAlgorithms.textImageBusinessRerankV1;
+const modelRecommendationAlgorithm = rankingAlgorithms.textImageModelBusinessRerankV1;
 
 type ArtworkAiJobData = {
   artworkId: string;
@@ -31,6 +41,35 @@ type ArtworkAiRecord = {
   primary_image_url: string | null;
   primary_media_id: string | null;
   primary_media_public_id: string | null;
+};
+
+type RecommendationCandidateRow = {
+  recommended_artwork_id: string;
+  text_similarity: string | null;
+  image_similarity: string | null;
+  artwork_status: string;
+  artwork_visibility: string;
+  artwork_deleted_at: Date | string | null;
+  artwork_created_at: Date | string;
+  artist_verification_status: string | null;
+  artwork_verification_status: string | null;
+  verification_score: string | null;
+  title: string;
+  description: string | null;
+  story: string | null;
+  culture: string | null;
+  origin_country: string | null;
+  origin_region: string | null;
+  materials: string | null;
+  category_names: string[];
+  ai_tags: string[];
+};
+
+type RankedRecommendation = {
+  recommendedArtworkId: string;
+  score: number;
+  deterministicScore: number;
+  row: RecommendationCandidateRow;
 };
 
 @Injectable()
@@ -127,9 +166,10 @@ export class ArtworkAiService implements OnModuleDestroy {
       if (processingJobId) {
         await this.markProcessingJobStarted(processingJobId, job);
       }
+      const sourceArtwork = await this.findArtworkForRecommendationContext(artworkId);
 
       await this.pool.query(`SET ivfflat.probes = 100`);
-      const result = await this.pool.query<{ recommended_artwork_id: string; score: string }>(
+      const result = await this.pool.query<RecommendationCandidateRow>(
         `
           WITH text_scores AS (
             SELECT target.artwork_id,
@@ -141,6 +181,8 @@ export class ArtworkAiService implements OnModuleDestroy {
               AND artwork.status = 'listed'
               AND artwork.visibility = 'public'
               AND artwork.deleted_at IS NULL
+            ORDER BY target.embedding <=> source.embedding
+            LIMIT 250
           ),
           image_scores AS (
             SELECT target.artwork_id,
@@ -152,36 +194,78 @@ export class ArtworkAiService implements OnModuleDestroy {
               AND artwork.status = 'listed'
               AND artwork.visibility = 'public'
               AND artwork.deleted_at IS NULL
+            ORDER BY target.embedding <=> source.embedding
+            LIMIT 250
           ),
-          blended AS (
+          candidates AS (
             SELECT COALESCE(text_scores.artwork_id, image_scores.artwork_id) AS artwork_id,
-                   (COALESCE(text_scores.text_similarity, 0) * 0.50 + COALESCE(image_scores.image_similarity, 0) * 0.50) AS score
+                   text_scores.text_similarity,
+                   image_scores.image_similarity
             FROM text_scores
             FULL OUTER JOIN image_scores ON image_scores.artwork_id = text_scores.artwork_id
           )
-          SELECT artwork_id AS recommended_artwork_id, score::text
-          FROM blended
-          WHERE artwork_id IS NOT NULL AND score > 0
-          ORDER BY score DESC
-          LIMIT 12
+          SELECT candidates.artwork_id AS recommended_artwork_id,
+                 candidates.text_similarity::text,
+                 candidates.image_similarity::text,
+                 artwork.status AS artwork_status,
+                 artwork.visibility AS artwork_visibility,
+                 artwork.deleted_at AS artwork_deleted_at,
+                 artwork.created_at AS artwork_created_at,
+                 artist.verification_status AS artist_verification_status,
+                 verification.status AS artwork_verification_status,
+                 verification.verification_score::text AS verification_score,
+                 artwork.title,
+                 artwork.description,
+                 artwork.story,
+                 artwork.culture,
+                 artwork.origin_country,
+                 artwork.origin_region,
+                 artwork.materials,
+                 COALESCE(array_remove(array_agg(DISTINCT category.name), NULL), '{}') AS category_names,
+                 COALESCE(metadata.tags, '[]'::jsonb) AS ai_tags
+          FROM candidates
+          JOIN artworks artwork ON artwork.id = candidates.artwork_id
+          JOIN artist_profiles artist ON artist.id = artwork.artist_id
+          LEFT JOIN artwork_verifications verification ON verification.artwork_id = artwork.id
+          LEFT JOIN artwork_category_map category_map ON category_map.artwork_id = artwork.id
+          LEFT JOIN artwork_categories category ON category.id = category_map.category_id
+          LEFT JOIN artwork_ai_metadata metadata ON metadata.artwork_id = artwork.id
+          WHERE candidates.artwork_id IS NOT NULL
+            AND artwork.status = 'listed'
+            AND artwork.visibility = 'public'
+            AND artwork.deleted_at IS NULL
+          GROUP BY candidates.artwork_id,
+                   candidates.text_similarity,
+                   candidates.image_similarity,
+                   artwork.status,
+                   artwork.visibility,
+                   artwork.deleted_at,
+                   artwork.created_at,
+                   artist.verification_status,
+                   verification.status,
+                   verification.verification_score,
+                   artwork.title,
+                   artwork.description,
+                   artwork.story,
+                   artwork.culture,
+                   artwork.origin_country,
+                   artwork.origin_region,
+                   artwork.materials,
+                   metadata.tags
         `,
         [artworkId],
       );
+      const deterministicRecommendations = this.rankRecommendations(result.rows);
+      const storedDeterministicRecommendations = deterministicRecommendations.slice(0, 12);
+      const modelResult = await this.applyRecommendationModelRerank(sourceArtwork, deterministicRecommendations);
+      const storedModelRecommendations = modelResult.recommendations.slice(0, 12);
 
       const client = await this.pool.connect();
       try {
         await client.query("BEGIN");
-        await client.query(`DELETE FROM artwork_recommendations WHERE source_artwork_id = $1 AND algorithm = $2`, [artworkId, recommendationAlgorithm]);
-        for (const row of result.rows) {
-          await client.query(
-            `
-              INSERT INTO artwork_recommendations (source_artwork_id, recommended_artwork_id, score, reason, algorithm)
-              VALUES ($1, $2, $3, $4, $5)
-              ON CONFLICT (source_artwork_id, recommended_artwork_id, algorithm)
-              DO UPDATE SET score = EXCLUDED.score, reason = EXCLUDED.reason, created_at = now()
-            `,
-            [artworkId, row.recommended_artwork_id, Number(row.score).toFixed(6), "Similar text and visual profile", recommendationAlgorithm],
-          );
+        await this.replaceRecommendationRows(client, artworkId, deterministicRecommendationAlgorithm, storedDeterministicRecommendations, "Similar text and visual profile with verified marketplace signals");
+        if (modelResult.usedModel) {
+          await this.replaceRecommendationRows(client, artworkId, modelRecommendationAlgorithm, storedModelRecommendations, "Model-assisted similar artwork match with marketplace guardrails");
         }
         await client.query("COMMIT");
       } catch (error) {
@@ -192,7 +276,17 @@ export class ArtworkAiService implements OnModuleDestroy {
       }
 
       if (processingJobId) {
-        await this.markProcessingJobCompleted(processingJobId, { recommendationCount: result.rows.length });
+        await this.markProcessingJobCompleted(processingJobId, {
+          candidateCount: result.rows.length,
+          deterministicRecommendationCount: storedDeterministicRecommendations.length,
+          modelRecommendationCount: modelResult.usedModel ? storedModelRecommendations.length : 0,
+          deterministicAlgorithm: deterministicRecommendationAlgorithm,
+          modelAlgorithm: modelResult.model,
+          modelVersion: modelResult.version,
+          modelRerankUsed: modelResult.usedModel,
+          modelRerankError: modelResult.error,
+          algorithm: modelResult.usedModel ? modelRecommendationAlgorithm : deterministicRecommendationAlgorithm,
+        });
       }
     } catch (error) {
       if (processingJobId) {
@@ -200,6 +294,144 @@ export class ArtworkAiService implements OnModuleDestroy {
       }
       throw error;
     }
+  }
+
+  private rankRecommendations(rows: RecommendationCandidateRow[]): RankedRecommendation[] {
+    return rows
+      .map((row) => {
+        const score = scoreTextImageBusinessRerankV1({
+          textSimilarity: row.text_similarity,
+          imageSimilarity: row.image_similarity,
+          filterMatchScore: 0.5,
+          provenanceVerificationScore: scoreArtworkVerification(row.artwork_verification_status, row.verification_score),
+          freshnessScore: scoreFreshness(row.artwork_created_at),
+          artistVerificationScore: scoreArtistVerification(row.artist_verification_status),
+          availabilityScore: scoreAvailability(row.artwork_status, row.artwork_visibility, row.artwork_deleted_at),
+        });
+
+        return {
+          recommendedArtworkId: row.recommended_artwork_id,
+          score: score.finalScore,
+          deterministicScore: score.finalScore,
+          row,
+        };
+      })
+      .filter((row) => row.score > 0)
+      .sort((left, right) => right.score - left.score || left.recommendedArtworkId.localeCompare(right.recommendedArtworkId));
+  }
+
+  private async applyRecommendationModelRerank(
+    sourceArtwork: RerankArtworkCandidate | null,
+    recommendations: RankedRecommendation[],
+  ): Promise<{ recommendations: RankedRecommendation[]; usedModel: boolean; model: string | null; version: string | null; error: string | null }> {
+    if (!sourceArtwork || !recommendations.length) {
+      return { recommendations, usedModel: false, model: null, version: null, error: null };
+    }
+
+    const candidates = recommendations.slice(0, 50);
+    try {
+      const response = await this.aiClient.rerankArtworks({
+        task: "similar_artworks",
+        query: null,
+        source_artwork: sourceArtwork,
+        candidates: candidates.map((recommendation) => this.toRerankCandidate(recommendation.row, recommendation.deterministicScore)),
+      });
+      return { recommendations: this.blendRecommendationModelScores(recommendations, response), usedModel: true, model: response.model, version: response.version, error: null };
+    } catch (error) {
+      return { recommendations, usedModel: false, model: null, version: null, error: error instanceof Error ? error.message : String(error) };
+    }
+  }
+
+  private blendRecommendationModelScores(recommendations: RankedRecommendation[], response: RerankArtworksResponse): RankedRecommendation[] {
+    const scores = new Map(response.scores.map((score) => [score.id, score]));
+    return recommendations
+      .map((recommendation) => {
+        const modelScore = scores.get(recommendation.recommendedArtworkId);
+        const blended = blendModelBusinessRerank({
+          algorithm: modelRecommendationAlgorithm,
+          deterministicScore: recommendation.deterministicScore,
+          modelRelevanceScore: modelScore?.model_relevance_score,
+          modelConfidence: modelScore?.confidence,
+          deterministicWeight: 0.75,
+          modelWeight: 0.25,
+        });
+        return { ...recommendation, score: blended.finalScore };
+      })
+      .sort((left, right) => right.score - left.score || left.recommendedArtworkId.localeCompare(right.recommendedArtworkId));
+  }
+
+  private async replaceRecommendationRows(
+    client: Pick<Pool, "query">,
+    artworkId: string,
+    algorithm: string,
+    recommendations: RankedRecommendation[],
+    reason: string,
+  ): Promise<void> {
+    await client.query(`DELETE FROM artwork_recommendations WHERE source_artwork_id = $1 AND algorithm = $2`, [artworkId, algorithm]);
+    for (const row of recommendations) {
+      await client.query(
+        `
+          INSERT INTO artwork_recommendations (source_artwork_id, recommended_artwork_id, score, reason, algorithm)
+          VALUES ($1, $2, $3, $4, $5)
+          ON CONFLICT (source_artwork_id, recommended_artwork_id, algorithm)
+          DO UPDATE SET score = EXCLUDED.score, reason = EXCLUDED.reason, created_at = now()
+        `,
+        [artworkId, row.recommendedArtworkId, row.score.toFixed(6), reason, algorithm],
+      );
+    }
+  }
+
+  private async findArtworkForRecommendationContext(artworkId: string): Promise<RerankArtworkCandidate | null> {
+    const result = await this.pool.query<RecommendationCandidateRow & { deterministic_score?: string }>(
+      `
+        SELECT artwork.id AS recommended_artwork_id,
+               artwork.status AS artwork_status,
+               artwork.visibility AS artwork_visibility,
+               artwork.deleted_at AS artwork_deleted_at,
+               artwork.created_at AS artwork_created_at,
+               NULL::text AS text_similarity,
+               NULL::text AS image_similarity,
+               artist.verification_status AS artist_verification_status,
+               verification.status AS artwork_verification_status,
+               verification.verification_score::text AS verification_score,
+               artwork.title,
+               artwork.description,
+               artwork.story,
+               artwork.culture,
+               artwork.origin_country,
+               artwork.origin_region,
+               artwork.materials,
+               COALESCE(array_remove(array_agg(DISTINCT category.name), NULL), '{}') AS category_names,
+               COALESCE(metadata.tags, '[]'::jsonb) AS ai_tags
+        FROM artworks artwork
+        JOIN artist_profiles artist ON artist.id = artwork.artist_id
+        LEFT JOIN artwork_verifications verification ON verification.artwork_id = artwork.id
+        LEFT JOIN artwork_category_map category_map ON category_map.artwork_id = artwork.id
+        LEFT JOIN artwork_categories category ON category.id = category_map.category_id
+        LEFT JOIN artwork_ai_metadata metadata ON metadata.artwork_id = artwork.id
+        WHERE artwork.id = $1 AND artwork.deleted_at IS NULL
+        GROUP BY artwork.id, artist.verification_status, verification.status, verification.verification_score, metadata.tags
+      `,
+      [artworkId],
+    );
+    const row = result.rows[0];
+    return row ? this.toRerankCandidate(row, 1) : null;
+  }
+
+  private toRerankCandidate(row: RecommendationCandidateRow, deterministicScore: number): RerankArtworkCandidate {
+    return {
+      id: row.recommended_artwork_id,
+      title: row.title,
+      description: row.description,
+      story: row.story,
+      culture: row.culture,
+      origin_country: row.origin_country,
+      origin_region: row.origin_region,
+      materials: row.materials,
+      categories: row.category_names ?? [],
+      ai_tags: row.ai_tags ?? [],
+      deterministic_score: deterministicScore,
+    };
   }
 
   private async findArtworkForAi(artworkId: string): Promise<ArtworkAiRecord | null> {

@@ -11,8 +11,12 @@ const handledEventNames = new Set([
   "artwork.submitted_for_review",
   "artwork.approved",
   "artwork.listed",
+  "artwork.sold",
   "order.created",
+  "artwork.reserved",
+  "payment.confirmed",
   "order.completed",
+  "order.cancelled",
   "wallet.linked",
   "wallet.unlinked",
 ]);
@@ -24,6 +28,7 @@ export class OutboxHandlers {
   constructor(
     @InjectQueue("artwork-ai") private readonly artworkAiQueue: Queue,
     @InjectQueue("verification") private readonly verificationQueue: Queue,
+    @InjectQueue("intelligence") private readonly intelligenceQueue: Queue,
   ) {}
 
   async handle(event: OutboxEventRecord): Promise<void> {
@@ -40,6 +45,7 @@ export class OutboxHandlers {
 
     await this.enqueueArtworkAiJob(event);
     await this.enqueueVerificationJobs(event);
+    await this.enqueueIntelligenceJob(event);
 
     this.logger.log({
       message: "processed outbox event",
@@ -101,5 +107,23 @@ export class OutboxHandlers {
     if (typeof payload.artistProfileId === "string" && event.name.startsWith("artist.")) {
       await this.verificationQueue.add("create-provenance-record", { ...baseJobData, artistProfileId: payload.artistProfileId }, { jobId: `create-provenance-record-${event.id}` });
     }
+  }
+
+  private async enqueueIntelligenceJob(event: OutboxEventRecord): Promise<void> {
+    if (!["artwork.listed", "artwork.sold", "artwork.reserved", "payment.confirmed", "order.completed", "order.cancelled"].includes(event.name)) {
+      return;
+    }
+
+    await this.intelligenceQueue.add(
+      "refresh-marketplace-intelligence",
+      {
+        reason: event.name,
+        requestId: event.request_id,
+        correlationId: event.correlation_id,
+      },
+      {
+        jobId: `refresh-marketplace-intelligence-${event.id}`,
+      },
+    );
   }
 }

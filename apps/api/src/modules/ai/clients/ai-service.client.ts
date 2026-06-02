@@ -18,6 +18,38 @@ export type MetadataSuggestionResponse = {
   model: string;
 };
 
+export type RerankArtworkCandidate = {
+  id: string;
+  title: string;
+  description?: string | null;
+  story?: string | null;
+  culture?: string | null;
+  origin_country?: string | null;
+  origin_region?: string | null;
+  materials?: string | null;
+  categories?: string[];
+  ai_tags?: string[];
+  deterministic_score: number;
+};
+
+export type RerankArtworksRequest = {
+  task: "semantic_search" | "similar_artworks";
+  query?: string | null;
+  source_artwork?: RerankArtworkCandidate | null;
+  candidates: RerankArtworkCandidate[];
+};
+
+export type RerankArtworksResponse = {
+  model: string;
+  version: string;
+  scores: Array<{
+    id: string;
+    model_relevance_score: number;
+    confidence: number;
+    reason_codes: string[];
+  }>;
+};
+
 @Injectable()
 export class AiServiceClient {
   private readonly baseUrl: string;
@@ -36,7 +68,12 @@ export class AiServiceClient {
     return this.validateEmbedding(response, 512);
   }
 
-  private async post<T>(path: string, body: Record<string, unknown>): Promise<T> {
+  async rerankArtworks(input: RerankArtworksRequest): Promise<RerankArtworksResponse> {
+    const response = await this.post<RerankArtworksResponse>("/rerank/artworks", input, 800);
+    return this.validateRerankResponse(response, input.candidates.map((candidate) => candidate.id));
+  }
+
+  private async post<T>(path: string, body: Record<string, unknown>, timeoutMs = 15_000): Promise<T> {
     let response: Response;
 
     try {
@@ -44,7 +81,7 @@ export class AiServiceClient {
         method: "POST",
         headers: { "Content-Type": "application/json", Accept: "application/json" },
         body: JSON.stringify(body),
-        signal: AbortSignal.timeout(15_000),
+        signal: AbortSignal.timeout(timeoutMs),
       });
     } catch (error) {
       throw new BadGatewayException({ code: "AI_SERVICE_UNAVAILABLE", message: error instanceof Error ? error.message : "AI service request failed." });
@@ -69,6 +106,37 @@ export class AiServiceClient {
       response.embedding.some((value) => typeof value !== "number" || !Number.isFinite(value))
     ) {
       throw new BadGatewayException({ code: "AI_EMBEDDING_INVALID", message: "AI service returned an invalid embedding response." });
+    }
+
+    return response;
+  }
+
+  private validateRerankResponse(response: RerankArtworksResponse, expectedIds: string[]): RerankArtworksResponse {
+    const expected = new Set(expectedIds);
+    const seen = new Set<string>();
+    if (!response || typeof response.model !== "string" || typeof response.version !== "string" || !Array.isArray(response.scores) || response.scores.length !== expectedIds.length) {
+      throw new BadGatewayException({ code: "AI_RERANK_INVALID", message: "AI service returned an invalid rerank response." });
+    }
+
+    for (const score of response.scores) {
+      if (
+        !score ||
+        !expected.has(score.id) ||
+        seen.has(score.id) ||
+        typeof score.model_relevance_score !== "number" ||
+        !Number.isFinite(score.model_relevance_score) ||
+        score.model_relevance_score < 0 ||
+        score.model_relevance_score > 1 ||
+        typeof score.confidence !== "number" ||
+        !Number.isFinite(score.confidence) ||
+        score.confidence < 0 ||
+        score.confidence > 1 ||
+        !Array.isArray(score.reason_codes) ||
+        score.reason_codes.some((reason) => typeof reason !== "string")
+      ) {
+        throw new BadGatewayException({ code: "AI_RERANK_INVALID", message: "AI service returned an invalid rerank score." });
+      }
+      seen.add(score.id);
     }
 
     return response;

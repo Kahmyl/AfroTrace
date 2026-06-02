@@ -8,6 +8,7 @@ import { ArtworkAiProcessor } from "./processors/artwork-ai.processor";
 import { BlockchainProcessor } from "./processors/blockchain.processor";
 import { NotificationProcessor } from "./processors/notification.processor";
 import { PaymentProcessor } from "./processors/payment.processor";
+import { IntelligenceProcessor } from "./processors/intelligence.processor";
 import { SearchIndexProcessor } from "./processors/search-index.processor";
 import { VerificationProcessor } from "./processors/verification.processor";
 import { OutboxConsumerService } from "./outbox/outbox-consumer.service";
@@ -17,6 +18,7 @@ import { defaultJobOptions } from "./queues/queue-policy";
 import { ArtworkAiService } from "./services/artwork-ai.service";
 import { BlockchainWorkerService } from "./services/blockchain.service";
 import { VerificationWorkerService } from "./services/verification.service";
+import { IntelligenceWorkerService } from "./services/intelligence.service";
 
 @Module({
   imports: [
@@ -40,6 +42,7 @@ import { VerificationWorkerService } from "./services/verification.service";
     SearchIndexProcessor,
     BlockchainProcessor,
     PaymentProcessor,
+    IntelligenceProcessor,
     NotificationProcessor,
     VerificationProcessor,
     OutboxHandlers,
@@ -48,6 +51,7 @@ import { VerificationWorkerService } from "./services/verification.service";
     ArtworkAiService,
     BlockchainWorkerService,
     VerificationWorkerService,
+    IntelligenceWorkerService,
   ],
 })
 export class WorkerModule {}

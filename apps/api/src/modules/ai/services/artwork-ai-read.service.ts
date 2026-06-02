@@ -1,4 +1,5 @@
 import { ForbiddenException, Injectable, NotFoundException } from "@nestjs/common";
+import { rankingAlgorithms } from "@afrotrace/shared-utils";
 import { InjectRepository } from "@nestjs/typeorm";
 import { Repository } from "typeorm";
 import { Artwork } from "../../artworks/entities/artwork.entity";
@@ -31,14 +32,10 @@ export class ArtworkAiReadService {
       throw new NotFoundException({ code: "ARTWORK_NOT_FOUND", message: "Artwork was not found." });
     }
 
-    const recommendations = await this.recommendationRepository.find({
-      where: { sourceArtworkId: artworkId, algorithm: "text_image_similarity_v1" },
-      order: { score: "DESC" },
-      take: 12,
-    });
+    const readableRecommendations = await this.findRecommendationsWithFallback(artworkId);
 
     const items: Array<Artwork & { recommendationScore?: number; recommendationReason?: string | null }> = [];
-    for (const recommendation of recommendations) {
+    for (const recommendation of readableRecommendations) {
       const artwork = await this.artworkRepository.findByIdWithPresentation(recommendation.recommendedArtworkId);
       if (artwork?.status === ArtworkStatus.Listed && artwork.visibility === ArtworkVisibility.Public) {
         items.push(
@@ -51,6 +48,18 @@ export class ArtworkAiReadService {
     }
 
     return items;
+  }
+
+  private async findRecommendationsWithFallback(artworkId: string): Promise<ArtworkRecommendation[]> {
+    for (const algorithm of [rankingAlgorithms.textImageModelBusinessRerankV1, rankingAlgorithms.textImageBusinessRerankV1, rankingAlgorithms.textImageSimilarityV1]) {
+      const recommendations = await this.recommendationRepository.find({
+        where: { sourceArtworkId: artworkId, algorithm },
+        order: { score: "DESC" },
+        take: 12,
+      });
+      if (recommendations.length) return recommendations;
+    }
+    return [];
   }
 
   private async requireReadableArtwork(actor: User, artworkId: string): Promise<Artwork> {

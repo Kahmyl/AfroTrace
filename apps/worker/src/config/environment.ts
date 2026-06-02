@@ -7,6 +7,9 @@ export const workerEnvironmentSchema = z.object({
   BLOCKCHAIN_RPC_URL: z.string().url().optional(),
   CONTRACT_ADDRESS: z.string().optional(),
   OUTBOX_CONSUMER_AUTOSTART: z.string().optional(),
+  PAYMENT_PROVIDER: z.enum(["stripe", "internal_ledger"]).default("internal_ledger"),
+  STRIPE_SECRET_KEY: z.string().optional(),
+  PAYMENT_SETTLEMENT_DELAY_DAYS: z.coerce.number().int().nonnegative().default(process.env.NODE_ENV === "production" ? 7 : 0),
 });
 
 export function validateWorkerEnvironment(config: Record<string, unknown>) {

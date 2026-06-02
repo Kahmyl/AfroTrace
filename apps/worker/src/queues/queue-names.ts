@@ -5,6 +5,7 @@ export const queueNames = [
   "payment",
   "notification",
   "verification",
+  "intelligence",
 ] as const;
 
 export const deadLetterQueueNames = queueNames.map((name) => `${name}-dead-letter` as const);
